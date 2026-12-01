@@ -285,6 +285,9 @@ Private Function LayoutTeamSheet(ws As Worksheet, data As Object) As Long
         ws.Rows(r).RowHeight = h / 2
         ws.Rows(r + 1).RowHeight = h / 2
         MergeDown ws, r
+        ' No line between the diagnosis and its flags row: D reads as one box per patient.
+        ws.Cells(r, "D").Borders(xlEdgeBottom).LineStyle = xlNone
+        ws.Cells(r + 1, "D").Borders(xlEdgeTop).LineStyle = xlNone
         WriteFlags ws.Cells(r + 1, "D"), Field(rec, "flags")
     Next k
 
