@@ -15,14 +15,16 @@ Option Explicit
 '
 ' After a clean update it undoes last run's Team sheet layout, runs
 ' Run_All_Macros (which clears and refills Team 1-3 in place), then lays out the Team 1-3
-' sheets: Precautions/Diagnosis split into D:E, each patient on two half-height
-' rows, and a second line with Vitals (D) and CRIT labs (E) from WellSky.
+' sheets: each patient on two half-height rows, and on the second row, in D, a bold
+' flags line (abnormal vitals in the last 24 h, critical labs, X-ray/ABG orders).
 '**************************************************************************
 
 Private Const TAG As String = "#WELLSKY-SCHEDULE"
 Private Const MAX_ROW As Long = 200
 Private Const TEAM_SHEETS As String = "Team 1,Team 2,Team 3"
-Private Const LAST_TEAM_COL As Long = 17          ' Q, after the new column E
+Private Const LAST_TEAM_COL As Long = 16          ' P
+Private Const FLAGS_FONT_SIZE As Long = 9
+Private Const FLAGS_COLOR As Long = &H1C1CA0      ' dark red (BGR); 0 for black
 Private layoutError As String
 
 Public Sub UpdateFromWellSky()
@@ -243,19 +245,14 @@ Private Function FinishSchedule(data As Object) As String
 End Function
 
 ' Lays out one Team sheet. Returns the number of patient rows, -1 if it was laid out
-' already (D:E of the header row merged), or -2 on an error (see layoutError).
-' Patient rows are the rows with a name in A between the "Patient" header row and the
-' next "Patient" row.
+' already, or -2 on an error (see layoutError).
 Private Function LayoutTeamSheet(ws As Worksheet, data As Object) As Long
-    Dim hdr As Long, endRow As Long, r As Long, k As Long, h As Double, w As Double
+    Dim hdr As Long, endRow As Long, r As Long, k As Long, h As Double
     Dim patRows As Collection, wasProtected As Boolean, rec As Object
     Dim alerts As Boolean
 
-    For r = 1 To MAX_ROW
-        If IsPatientHeader(ws, r) Then hdr = r: Exit For
-    Next r
+    hdr = FindPatientHeader(ws)
     If hdr = 0 Then Exit Function
-    If ws.Cells(hdr, "D").MergeArea.Columns.Count > 1 Then LayoutTeamSheet = -1: Exit Function
 
     ' Patients end at the repeated "Patient" header; without one, at the first empty name.
     For r = hdr + 1 To MAX_ROW
@@ -269,6 +266,8 @@ Private Function LayoutTeamSheet(ws As Worksheet, data As Object) As Long
             Exit For
         End If
     Next r
+    If patRows.Count = 0 Then Exit Function
+    If IsFlagsRow(ws, patRows(1) + 1) Then LayoutTeamSheet = -1: Exit Function
 
     alerts = Application.DisplayAlerts
     On Error GoTo Fail
@@ -276,14 +275,8 @@ Private Function LayoutTeamSheet(ws As Worksheet, data As Object) As Long
     If wasProtected Then ws.Unprotect
     Application.DisplayAlerts = False   ' merging asks before dropping empty cells
 
-    ' Split D in two: new column E, each half the old width.
-    w = ws.Columns("D").ColumnWidth
-    ws.Columns("E").Insert Shift:=xlToRight, CopyOrigin:=xlFormatFromLeftOrAbove
-    ws.Columns("D").ColumnWidth = w / 2
-    ws.Columns("E").ColumnWidth = w / 2
-    MergeDE ws, hdr
-
-    ' Bottom-up so row numbers above stay put.
+    ' Bottom-up so row numbers above stay put. Each patient gets a second, flags row:
+    ' every column but D merges down, and D on the new row holds the flags.
     For k = patRows.Count To 1 Step -1
         r = patRows(k)
         Set rec = FindPatient(data, ws.Cells(r, "B").Value & "", ws.Cells(r, "A").Value & "")
@@ -291,15 +284,9 @@ Private Function LayoutTeamSheet(ws As Worksheet, data As Object) As Long
         ws.Rows(r + 1).Insert Shift:=xlDown, CopyOrigin:=xlFormatFromLeftOrAbove
         ws.Rows(r).RowHeight = h / 2
         ws.Rows(r + 1).RowHeight = h / 2
-        MergeDE ws, r
         MergeDown ws, r
-        WriteLabeled ws.Cells(r + 1, "D"), "Vitals", Field(rec, "vitals"), xlLeft
-        WriteLabeled ws.Cells(r + 1, "E"), "CRIT", Field(rec, "crits"), xlRight
+        WriteFlags ws.Cells(r + 1, "D"), Field(rec, "flags")
     Next k
-
-    ' The row just past the last patient (the repeated header) gets D:E merged too.
-    ' The last patient moved down one row for each patient above it, plus its own vitals row.
-    If patRows.Count > 0 Then MergeDE ws, patRows(patRows.Count) + patRows.Count + 1
 
     Application.DisplayAlerts = alerts
     If wasProtected Then ws.Protect
@@ -314,24 +301,17 @@ Fail:
 End Function
 
 ' Puts a Team sheet back the way Run_All_Macros expects it: removes each patient's
-' second (vitals) row, restores the row height, and removes column E. Deleting whole
-' rows and columns shrinks the merges with them. Does nothing if the sheet isn't laid out.
+' flags row and restores the row height. Sheets laid out by the older version (column D
+' split into D:E) also lose column E. Deleting whole rows and columns shrinks the merges
+' with them. Does nothing if the sheet isn't laid out.
 Private Function UndoTeamLayout(ws As Worksheet) As Boolean
     Dim hdr As Long, endRow As Long, r As Long, h As Double, w As Double
-    Dim wasProtected As Boolean, alerts As Boolean
+    Dim wasProtected As Boolean, alerts As Boolean, splitDE As Boolean
 
-    For r = 1 To MAX_ROW
-        If IsPatientHeader(ws, r) Then hdr = r: Exit For
-    Next r
     UndoTeamLayout = True
+    hdr = FindPatientHeader(ws)
     If hdr = 0 Then Exit Function
-    If ws.Cells(hdr, "D").MergeArea.Columns.Count < 2 Then Exit Function
-
-    alerts = Application.DisplayAlerts
-    On Error GoTo Fail
-    wasProtected = ws.ProtectContents
-    If wasProtected Then ws.Unprotect
-    Application.DisplayAlerts = False
+    splitDE = ws.Cells(hdr, "D").MergeArea.Columns.Count > 1
 
     ' Only the patient rows: up to the repeated "Patient" header, or the first empty name.
     For r = hdr + 1 To hdr + 2 * MAX_ROW
@@ -340,18 +320,25 @@ Private Function UndoTeamLayout(ws As Worksheet) As Boolean
     Next r
     endRow = r
 
-    ' A vitals row is the lower half of a two-row merge in column A.
+    alerts = Application.DisplayAlerts
+    On Error GoTo Fail
+    wasProtected = ws.ProtectContents
+    If wasProtected Then ws.Unprotect
+    Application.DisplayAlerts = False
+
     For r = endRow - 1 To hdr + 2 Step -1
-        If ws.Cells(r, "A").MergeArea.Row = r - 1 And ws.Cells(r, "A").MergeArea.Rows.Count = 2 Then
+        If IsFlagsRow(ws, r) Then
             h = ws.Rows(r - 1).RowHeight + ws.Rows(r).RowHeight
             ws.Rows(r).Delete
             ws.Rows(r - 1).RowHeight = h
         End If
     Next r
 
-    w = ws.Columns("D").ColumnWidth + ws.Columns("E").ColumnWidth
-    ws.Columns("E").Delete
-    ws.Columns("D").ColumnWidth = w
+    If splitDE Then
+        w = ws.Columns("D").ColumnWidth + ws.Columns("E").ColumnWidth
+        ws.Columns("E").Delete
+        ws.Columns("D").ColumnWidth = w
+    End If
 
     Application.DisplayAlerts = alerts
     If wasProtected Then ws.Protect
@@ -364,23 +351,30 @@ Fail:
     UndoTeamLayout = False
 End Function
 
+Private Function FindPatientHeader(ws As Worksheet) As Long
+    Dim r As Long
+    For r = 1 To MAX_ROW
+        If IsPatientHeader(ws, r) Then FindPatientHeader = r: Exit Function
+    Next r
+End Function
+
+' A flags row is the lower half of a two-row merge in column A.
+Private Function IsFlagsRow(ws As Worksheet, ByVal r As Long) As Boolean
+    With ws.Cells(r, "A").MergeArea
+        IsFlagsRow = (.Row = r - 1 And .Rows.Count = 2)
+    End With
+End Function
+
 Private Function IsPatientHeader(ws As Worksheet, ByVal r As Long) As Boolean
     IsPatientHeader = StrComp(Trim$(ws.Cells(r, "A").Value & ""), "Patient", vbTextCompare) = 0
 End Function
 
-' D and E of one row become one cell, keeping D's text.
-Private Sub MergeDE(ws As Worksheet, ByVal r As Long)
-    With ws.Range(ws.Cells(r, "D"), ws.Cells(r, "E"))
-        If Not .MergeCells Then .Merge
-    End With
-End Sub
-
-' A, B, C and F through Q of row r merge with the new row below (D and E stay separate).
+' Every column of row r except D merges with the new row below it.
 Private Sub MergeDown(ws As Worksheet, ByVal r As Long)
     Dim c As Long, m As Range, last As Long
     c = 1
     Do While c <= LAST_TEAM_COL
-        If c = 4 Or c = 5 Then
+        If c = 4 Then
             c = c + 1
         Else
             Set m = ws.Cells(r, c).MergeArea
@@ -392,21 +386,18 @@ Private Sub MergeDown(ws As Worksheet, ByVal r As Long)
     Loop
 End Sub
 
-' "Vitals: BP:106/42, ..." with only the label in bold italics. Blank text leaves the cell empty.
-Private Sub WriteLabeled(c As Range, ByVal label As String, ByVal text As String, ByVal align As Long)
+' The flags line ("BP:184/95, Pain: 6, Glu 410, X-RAY Chest, ABG") in bold dark red.
+' Blank text leaves the cell empty.
+Private Sub WriteFlags(c As Range, ByVal text As String)
     c.ClearContents
-    c.HorizontalAlignment = align
+    c.HorizontalAlignment = xlLeft
     c.VerticalAlignment = xlCenter
     c.WrapText = False
-    c.Font.Size = 9
-    c.Font.Bold = False
+    c.Font.Size = FLAGS_FONT_SIZE
+    c.Font.Bold = True
     c.Font.Italic = False
-    If text = "" Then Exit Sub
-    c.Value = label & ": " & text
-    With c.Characters(1, Len(label)).Font
-        .Bold = True
-        .Italic = True
-    End With
+    c.Font.Color = FLAGS_COLOR
+    If text <> "" Then c.Value = text
 End Sub
 
 ' The export row for a Team sheet row: by room, checked against the name; else by name.

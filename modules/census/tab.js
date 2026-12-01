@@ -444,8 +444,8 @@
       const L = state.labs.get(acct);
       const flags = labFlags(L);
       return {
-        vitals: settings.vitals && L?.vitals ? WS.scheduleVitals(L.vitals) : '',
-        crits: flags ? WS.scheduleCrits(LABS.summarize(flags).list) : '',
+        flags: WS.scheduleFlags(settings.vitals ? L?.vitals : null, flags ? LABS.summarize(flags).list : [],
+          settings.orders ? L?.orders : []),
       };
     };
     const schedText = () => WS.scheduleTsv(state.patients, state.facility, new Date(),
