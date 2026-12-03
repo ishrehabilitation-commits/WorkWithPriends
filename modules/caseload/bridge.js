@@ -79,7 +79,10 @@
     const upd = notes.down('#updates');
     return notes.down(s) || (upd && upd.menu && upd.menu.down(s));
   }).find(Boolean);
-  const find = (notes, ids, re) => byId(notes, ids) || controls(notes).find(c => re.test(c.text || '') || re.test(c.itemId || ''));
+  // Visible controls only: WellSky keeps other Add/Copy buttons (Form View, hidden tabs) around.
+  const shown = c => c && (!c.isVisible || c.isVisible(true) || (c.isXType && c.isXType('menuitem')));
+  const find = (notes, ids, re) => controls(notes).find(c => shown(c) && (re.test(c.text || '') || re.test(c.itemId || ''))) ||
+    [byId(notes, ids)].find(shown);
   const findAdd = notes => find(notes, ['#add', '#adds', '#addNote', '#addnote', '#new'], /^\s*add\b/i);
   const findCopy = notes => find(notes, ['#copy', '#copies', '#copyNote'], /^\s*copy\b/i);
 
@@ -113,19 +116,33 @@
   const visibleWindows = () => Ext.ComponentQuery.query('window').filter(w => w.isVisible() && !w.isDestroyed && !w.hidden);
 
   // Add > Add Note Template: the Add split button's menu item.
+  // The Notes toolbar's Add is a split button (no item id) whose menu holds "Add Note" (free
+  // text) and "Add Note Template". Find the template item through the visible split
+  // button, or failing that any "Add Note Template" item whose button is showing.
+  const isTemplate = m => /note\s*template/i.test(m.text || '');
+  const menuItems = menu => (menu && menu.items && menu.items.getRange ? menu.items.getRange() : menu && menu.query ? menu.query('menuitem') : []);
+  function findTemplate(notes) {
+    const btns = [...notes.query('splitbutton'), ...notes.query('button')].filter(b => b.menu && shown(b));
+    for (const btn of btns) { const item = menuItems(btn.menu).find(isTemplate); if (item) return { btn, item }; }
+    for (const item of Ext.ComponentQuery.query('menuitem').filter(isTemplate)) {
+      const menu = item.up ? item.up('menu') : item.ownerCt;
+      const btn = menu && (menu.ownerCmp || menu.floatParent || menu.ownerButton);
+      if (btn && shown(btn)) return { btn, item };
+    }
+    return null;
+  }
+
   async function openTemplateDialog(notes) {
-    const add = findAdd(notes);
-    if (!add) return null;
-    const menu = add.menu;
-    const item = menu && menu.query('menuitem').find(m => /note\s*template/i.test(m.text || ''));
-    if (!item) return null;
+    const found = await waitFor(() => findTemplate(notes), 4000);
+    if (!found) return null;
+    const { btn, item } = found;
     const before = new Set(visibleWindows().map(w => w.id));
-    add.showMenu();
-    await sleep(200);
+    if (btn.showMenu) btn.showMenu();
+    await waitFor(() => item.rendered && item.el && item.isVisible(), 2000);
     if (item.el && item.el.dom && item.isVisible()) item.el.dom.click();
     else if (item.handler) item.handler.call(item.scope || item, item, null);
     else item.fireEvent('click', item);
-    if (menu.isVisible()) menu.hide();
+    if (btn.menu && btn.menu.isVisible()) btn.menu.hide();
     return waitFor(() => visibleWindows().find(w => !before.has(w.id) && /template/i.test(w.title || '')) ||
       visibleWindows().find(w => !before.has(w.id)), 6000);
   }
