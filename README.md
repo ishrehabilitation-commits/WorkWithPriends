@@ -119,6 +119,17 @@ pick Bossier). Coworkers who share a computer keep their own. The Caseload
 tab's discipline, LTAC/IRF choice and workload, and the Eval Fill options,
 are saved the same way.
 
+**The tour.** The first time someone opens the dashboard, a short walkthrough
+explains each tab, then has them open Settings, hide and bring back GG review,
+press Done and look at Check now. Finishing it is saved per WellSky user name
+(prefs key `tour`, with the tour version), so it doesn't come back. The ×
+means "not now" (it returns after the page reloads); **Skip tour** on the first
+card counts as done; Settings has **Replay the tour**. For a later update
+walkthrough, raise `VERSION` in `modules/tour/tour-data.js` and add steps with
+that `since`: someone new gets the whole tour, someone who finished an older
+version gets only the newer steps, oldest first. Tests:
+`node --test modules/tour/test/*.test.js`.
+
 Nothing is stored outside the browser. All tabs call WellSky with the session
 you are already signed in with.
 
@@ -161,6 +172,8 @@ the helper in `updater/` and reloads the extension. To ship an update, bump
   green check).
 - `dashboard.js`: the panel, header, update banner and tab bar. Modules add
   their tab with `WWP.addTab({ id, label, init })`.
+- `modules/tour/`: the walkthrough. `tour-data.js` holds the steps and which
+  ones a user still needs; `tour.js` shows them over the dashboard.
 - `modules/minutes.js`: the IRF minutes tab.
 - `modules/gg/tab.js`: the GG review tab's list and filters.
 - `modules/gg/engine.js`, `modules/gg/navigator.js`: the GG data pull and note
