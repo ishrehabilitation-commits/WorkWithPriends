@@ -1,21 +1,24 @@
 /*
  * WorkWithPriends – Caseload bridge (MAIN world).
  * Opens a patient's chart on Notes, then for
- *   add:  presses the Notes list's Add, picks your discipline and the form
- *         (daily note or eval), and presses OK, so a new note opens (HXHFORM REQFLG A)
+ *   add:  opens Add > Add Note Template, picks the form (daily note or eval) and
+ *         your discipline, and presses Open, so the form opens (HXHFORM REQFLG A).
+ *         The plain Add button makes a free-text note, so it's never pressed.
  *   copy: selects the last daily note and presses Copy, like WellSky's own Copy
  *         (HXHFORM REQFLG C), picking your discipline when asked
  * Nothing is saved here; the therapist writes and saves the note. When a step
  * can't be found it stops and says what to click.
- *   wwp:cl:open {lv6, account, mrn, mode, disc, formCode, copySeq}
- *     -> wwp:cl:status {msg, err} …, wwp:cl:opened {ok, error, message}
+ * Events are "wwp:cl2:*": a page that was open before an update can still hold an
+ * older bridge listening on "wwp:cl:*", and both answering opened two notes.
+ *   wwp:cl2:open {lv6, account, mrn, mode, disc, formCode, tag, copySeq}
+ *     -> wwp:cl2:status {msg, err} …, wwp:cl2:opened {ok, error, message}
  * Same chart-opening steps as modules/gg/navigator.js, but it doesn't wait for
  * notes to exist (a new patient has none).
  */
 (() => {
   // Loaded once per page; the dashboard may inject it again after an update.
-  if (window.__wwpCaseloadBridge) return;
-  window.__wwpCaseloadBridge = true;
+  if (window.__wwpCaseloadBridge2) return;
+  window.__wwpCaseloadBridge2 = true;
   const send = (type, detail) => document.dispatchEvent(new CustomEvent(type, { detail: JSON.stringify(detail) }));
   const read = e => { try { return JSON.parse(e.detail); } catch (err) { return {}; } };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -27,7 +30,7 @@
     }
     return null;
   }
-  const status = (msg, err) => send('wwp:cl:status', { msg, err: !!err });
+  const status = (msg, err) => send('wwp:cl2:status', { msg, err: !!err });
 
   const load = (model, params) => new Promise((resolve, reject) => HCS.load(model, {
     params,
@@ -109,6 +112,59 @@
   const okButton = win => win.query('button').find(b => !b.isDisabled() && b.isVisible() && /^\s*(ok|select|continue|open|accept|done)\s*$/i.test(b.text || ''));
   const visibleWindows = () => Ext.ComponentQuery.query('window').filter(w => w.isVisible() && !w.isDestroyed && !w.hidden);
 
+  // Add > Add Note Template: the Add split button's menu item.
+  async function openTemplateDialog(notes) {
+    const add = findAdd(notes);
+    if (!add) return null;
+    const menu = add.menu;
+    const item = menu && menu.query('menuitem').find(m => /note\s*template/i.test(m.text || ''));
+    if (!item) return null;
+    const before = new Set(visibleWindows().map(w => w.id));
+    add.showMenu();
+    await sleep(200);
+    if (item.el && item.el.dom && item.isVisible()) item.el.dom.click();
+    else if (item.handler) item.handler.call(item.scope || item, item, null);
+    else item.fireEvent('click', item);
+    if (menu.isVisible()) menu.hide();
+    return waitFor(() => visibleWindows().find(w => !before.has(w.id) && /template/i.test(w.title || '')) ||
+      visibleWindows().find(w => !before.has(w.id)), 6000);
+  }
+
+  // Fill the Add Note Template dialog: Form, then Discipline (WellSky fills it from the
+  // form, but an assistant writes as PTA/COTA), then Tag if it's still empty. Open only
+  // when the form is set.
+  async function fillTemplate(win, disc, formCode, tag) {
+    const combos = win.query('combobox');
+    const byStore = (field, v) => combos.find(c => { const st = c.getStore && c.getStore(); return st && st.findRecord && st.findRecord(field, v, 0, false, true, true); });
+    const choose = (c, field, v) => {
+      const rec = c.getStore().findRecord(field, v, 0, false, true, true);
+      c.setValue(rec.get(c.valueField)); c.fireEvent('select', c, rec); c.fireEvent('change', c, c.getValue());
+    };
+    await waitFor(() => byStore('FORMCODE', formCode) || byStore('CODE', formCode), 5000);
+    const formCombo = byStore('FORMCODE', formCode) || byStore('CODE', formCode);
+    if (!formCombo) return { form: false };
+    choose(formCombo, byStore('FORMCODE', formCode) ? 'FORMCODE' : 'CODE', formCode);
+    await sleep(500);
+    const discs = disc === 'SLP' ? ['SLP', 'ST'] : [disc];
+    const discCombo = combos.find(c => c !== formCombo && discs.some(d => { const st = c.getStore && c.getStore(); return st && st.findRecord && st.findRecord('CODE', d, 0, false, true, true); }));
+    const discCode = discCombo && discs.find(d => discCombo.getStore().findRecord('CODE', d, 0, false, true, true));
+    if (discCombo && discCode && discCombo.getValue() !== discCode) { choose(discCombo, 'CODE', discCode); await sleep(300); }
+    const empty = combos.filter(c => c !== formCombo && c !== discCombo && !c.getValue());
+    for (const c of empty) {
+      const st = c.getStore && c.getStore();
+      const f = st && ['CODE', 'TAGCODE', 'NOTETAG', 'TAG'].find(k => st.findRecord && st.findRecord(k, tag, 0, false, true, true));
+      if (f) choose(c, f, tag);
+    }
+    await sleep(250);
+    const missing = combos.filter(c => c.allowBlank === false && !c.getValue()).map(c => (c.fieldLabel || '').replace(/:$/, '')).filter(Boolean);
+    const disciplineSet = !discCombo || !!discCombo.getValue();
+    if (missing.length || !disciplineSet) return { form: true, disc: disciplineSet, missing };
+    const open = win.query('button').find(b => !b.isDisabled() && b.isVisible() && /^\s*open\s*$/i.test(b.text || '')) || okButton(win);
+    if (!open) return { form: true, disc: true, missing: ['Open button'] };
+    open.el.dom.click();
+    return { form: true, disc: true, opened: true };
+  }
+
   // Up to two pickers (discipline, then form). Only presses OK on a picker where it chose something.
   async function handlePickers(before, disc, formCode) {
     const discs = disc === 'SLP' ? ['SLP', 'ST'] : [disc];
@@ -136,42 +192,49 @@
     return out;
   }
 
-  document.addEventListener('wwp:cl:ping', () => send('wwp:cl:pong', { ok: true }));
+  document.addEventListener('wwp:cl2:ping', () => send('wwp:cl2:pong', { ok: true }));
 
-  document.addEventListener('wwp:cl:open', async e => {
-    const { lv6, account, mode, disc, formCode, copySeq } = read(e);
+  document.addEventListener('wwp:cl2:open', async e => {
+    const { lv6, account, mode, disc, formCode, tag, copySeq } = read(e);
     let { mrn } = read(e);
     try {
       if (!(window.Ext && window.HCS && HCS.viewport && HCS.view && HCS.view.Utils)) throw new Error('WellSky is still loading. Wait for the main screen and try again.');
       if (!mrn) { status('Looking up the MRN…'); mrn = await findMrn(lv6, account); }
       if (!mrn) throw new Error("Couldn't find this patient's MRN in the work list.");
       const notes = await openNotes(lv6, account, mrn);
-      if (mode !== 'add' && mode !== 'copy') { send('wwp:cl:opened', { ok: true, message: 'Notes are open.' }); return; }
+      if (mode !== 'add' && mode !== 'copy') { send('wwp:cl2:opened', { ok: true, message: 'Notes are open.' }); return; }
       await sleep(300);
       const grid = notes.down('#notesGrid');
       if (mode === 'copy') {
         const st = grid.getStore();
         const rec = st.findBy(r => String(r.get('NOTESEQ')) === String(copySeq));
-        if (rec < 0) { send('wwp:cl:opened', { ok: true, message: "Notes are open, but that note isn't in the list. Select it and click Copy." }); return; }
+        if (rec < 0) { send('wwp:cl2:opened', { ok: true, message: "Notes are open, but that note isn't in the list. Select it and click Copy." }); return; }
         const r = st.getAt(rec);
         grid.getSelectionModel().select(r);
         grid.getView().focusRow && grid.getView().focusRow(r);
         await sleep(400);                                        // let the toolbar enable
       }
-      const word = mode === 'copy' ? 'Copy' : 'Add';
-      const ctl = await waitFor(() => { const c = mode === 'copy' ? findCopy(notes) : findAdd(notes); return c && !c.isDisabled() ? c : null; }, 4000);
-      if (!ctl) { send('wwp:cl:opened', { ok: true, message: `Notes are open${mode === 'copy' ? ' with the note selected' : ''}. Click ${word}; I couldn't find the button.` }); return; }
-      status(mode === 'copy' ? 'Copying the last note…' : 'Adding a note…');
+      if (mode === 'add') {
+        status('Opening Add Note Template…');
+        const win = await openTemplateDialog(notes);
+        if (!win) { send('wwp:cl2:opened', { ok: true, message: "Notes are open. Use Add > Add Note Template; I couldn't find it." }); return; }
+        const r = await fillTemplate(win, disc, formCode, tag);
+        const message = r.opened ? 'The note is opening.'
+          : !r.form ? 'Pick the form in Add Note Template, then Open.'
+          : `Check ${[...(r.disc ? [] : ['Discipline']), ...(r.missing || [])].join(', ') || 'the fields'} in Add Note Template, then Open.`;
+        send('wwp:cl2:opened', { ok: true, message });
+        return;
+      }
+      const ctl = await waitFor(() => { const c = findCopy(notes); return c && !c.isDisabled() ? c : null; }, 4000);
+      if (!ctl) { send('wwp:cl2:opened', { ok: true, message: "Notes are open with the note selected. Click Copy; I couldn't find the button." }); return; }
+      status('Copying the last note…');
       const before = new Set(visibleWindows().map(w => w.id));
-      press(ctl, notes, mode === 'copy' ? 'C' : 'A');
-      const r = await handlePickers(before, disc, mode === 'add' ? formCode : null).catch(() => ({}));
-      const need = [!r.disc && 'your discipline', mode === 'add' && !r.form && 'the form'].filter(Boolean);
-      const message = r.pressed
-        ? (mode === 'copy' ? 'The copied note is opening.' : 'A new note is opening.')
-        : r.window ? `Pick ${need.join(' and ') || 'OK'} to finish.` : `Pressed ${word}. Finish in WellSky.`;
-      send('wwp:cl:opened', { ok: true, message });
+      press(ctl, notes, 'C');
+      const r = await handlePickers(before, disc, null).catch(() => ({}));
+      const message = r.pressed || !r.window ? 'The copied note is opening.' : `Pick ${r.disc ? 'OK' : 'your discipline'} to finish.`;
+      send('wwp:cl2:opened', { ok: true, message });
     } catch (err) {
-      send('wwp:cl:opened', { ok: false, error: err.message });
+      send('wwp:cl2:opened', { ok: false, error: err.message });
     }
   });
 })();

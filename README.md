@@ -87,9 +87,9 @@ picker in the header applies to every tab.
   note date and discipline are the ones WellSky shows. Tap ☆ to add a patient
   to your workload and switch **Show** to **My workload**; **Add shown to
   workload** plus the **Team** filter make it quick to build a team's list.
-  **+ Note** / **+ Eval** opens the chart's Notes, presses Add, picks your
-  discipline and the form (Physical Therapy Note - LTCH [E50] / eval E79, OT
-  L84 / E81, SLP Daily Session Note S90 / S80) and presses OK. **Copy m/d**
+  **+ Note** / **+ Eval** opens the chart's Notes, uses Add > **Add Note
+  Template**, picks the form and your discipline (Physical Therapy Note - LTCH [E50] / eval E79, OT
+  L84 / E81, SLP Daily Session Note S90 / S80) and presses Open. **Copy m/d**
   selects the last daily note and presses WellSky's Copy. If a step isn't
   found, it stops and says what to click. **Copy missed notes** copies room,
   patient and missed days. Tests: `node --test modules/caseload/test/*.test.js`.
