@@ -216,13 +216,33 @@
     send('wwp:ef:done', { mode: 'quick', applied, mismatch, kept, total: acts.length });
   }
 
-  document.addEventListener('wwp:ef:start', e => {
+  // The eval's "Full Form View" header tool (a toggle, pressed when on). Click it when the
+  // form isn't in Full Form View, then wait for every category to render.
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const shown = el => !!(el && el.offsetParent !== null && el.getClientRects().length);
+  async function ensureFullForm(expectPatient) {
+    const g = PTEvalFiller.guards(expectPatient);
+    if (g.ok || !g.problems.some(p => /Full Form View/i.test(p))) return;
+    const tools = [...document.querySelectorAll('[data-qtip="Full Form View"]')].filter(shown);
+    const tool = tools.find(t => !t.classList.contains('x-tool-pressed')) || tools[0];
+    if (!tool) throw new Error('Not in Full Form View, and its button wasn\'t found. Click Full Form View on the eval, then try again.');
+    status('Switching the eval to Full Form View…');
+    for (const type of ['mousedown', 'mouseup', 'click']) tool.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }));
+    for (let i = 0; i < 40; i++) {           // up to ~10 s for the categories to render
+      await sleep(250);
+      if (PTEvalFiller.guards(expectPatient).ok) { status(''); return; }
+    }
+    throw new Error('Pressed Full Form View, but the form didn\'t finish loading. Wait a moment and try again.');
+  }
+
+  document.addEventListener('wwp:ef:start', async e => {
     const { values, mode, include, concerns } = read(e);
     try {
       if (!window.PTEvalFiller) throw new Error('The eval filler isn\'t loaded. Refresh WellSky (F5).');
       if (session) finish('restart');
       PTEvalFiller.clear();
       const chart = activeChart();
+      await ensureFullForm(chart ? chart.name : '');
       const p = PTEvalFiller.plan(values, { expectPatient: chart ? chart.name : '' });
       if (!p.acts) throw new Error(p.guards.problems.join('; '));
       const unresolved = p.acts.filter(a => a.status === 'unresolved');
@@ -231,7 +251,7 @@
         .filter(a => a.status === 'set' || a.status === 'keep-filled')
         .filter(a => include === 'both' || !a.review)
         .sort(domOrder);
-      if (!steps.length) throw new Error('Nothing to fill: every included value is already in the form' + (unresolved.length ? ` (${unresolved.length} couldn't be matched to a field)` : '') + '.');
+      if (!steps.length) throw new Error('Nothing to fill: every included value is already in the form (filled earlier, or typed in)' + (unresolved.length ? ` (${unresolved.length} couldn't be matched to a field)` : '') + '.');
       send('wwp:ef:started', { mode, steps: steps.length, unresolved: unresolved.map(a => `${a.id} (${a.why})`) });
       if (mode === 'quick') quickFill(steps); else startGuided(steps, { concerns });
     } catch (err) {
