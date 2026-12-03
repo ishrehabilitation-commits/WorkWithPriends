@@ -1,0 +1,321 @@
+/*
+ * WorkWithPriends – Eval fill tab (extension world).
+ * Reads the patient's Admit Packet PDF(s) from Document Storage, pulls the
+ * values packet-extractor.js knows (LTRAX Pre-Admission Screening + referral
+ * narrative) and fills the open PT eval (E79) through guide.js (MAIN world):
+ *   Guided:     a callout walks down the form, Accept / Skip at each field.
+ *   Quick fill: everything included goes in at once, after you press the button.
+ * Documented values are green, inferred ones yellow, and concerns (contradictory
+ * or dubious packet info) are flagged when that option is on. Options are saved
+ * per user (ctx.prefs). Nothing is ever saved in WellSky: you review and Save.
+ */
+(() => {
+  const EF = window.WWPEvalFill;
+  const PX = window.PacketExtractor;
+
+  // Friendly names for the extractor's item ids.
+  const LABELS = {
+    lang: 'Preferred language', interp: 'Needs interpreter', hearing: 'Hearing adequate', vision: 'Vision adequate',
+    hv_comment: 'Hearing / vision comment', plof: 'Prior level of function', prior_device: 'Prior devices',
+    wheelchair: 'Wheelchair use', eating: 'Eating', oral_hyg: 'Oral hygiene', toilet_hyg: 'Toileting hygiene',
+    roll: 'Roll left and right', sit_to_lying: 'Sit to lying', lying_to_sit: 'Lying to sitting on side of bed',
+    wb: 'Weight bearing', precautions: 'Precautions', safety: 'Safety awareness', pain: 'Pain',
+    pmh_other: 'Past medical history', psh: 'Past surgical history', pt_dx: 'PT / medical diagnosis', objective: 'Height / weight / BMI',
+  };
+  const valueText = it => it.text ?? (it.check ? it.check.join(', ') : (it.radio ?? it.select ?? ''));
+
+  // ---------- pdf.js ----------
+  let pdfjs = null;
+  async function loadPdfjs() {
+    if (pdfjs) return pdfjs;
+    pdfjs = await import(chrome.runtime.getURL('lib/pdfjs/pdf.min.mjs'));
+    // A page can't start a worker from the extension, so pdf.js falls back to
+    // running this same file in-page ("fake worker"). That's fine for a few pages.
+    pdfjs.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL('lib/pdfjs/pdf.worker.min.mjs');
+    return pdfjs;
+  }
+  async function pdfPages(data) {
+    const lib = await loadPdfjs();
+    const doc = await lib.getDocument({ data, isEvalSupported: false }).promise;
+    const pages = [];
+    for (let n = 1; n <= doc.numPages; n++) {
+      const tc = await (await doc.getPage(n)).getTextContent();
+      pages.push(EF.linesFromItems(tc.items));
+    }
+    await doc.destroy();
+    return pages;
+  }
+
+  WWP.addTab({ id: 'evalfill', label: 'Eval Fill', init });
+
+  function init(view, ctx) {
+    const { esc } = ctx;
+    const DEFAULTS = { mode: 'guided', include: 'documented', concerns: true };
+    const prefs = { ...DEFAULTS };
+    const state = { chart: null, docs: [], extract: null, nameOk: false, running: false, readBusy: false };
+
+    view.classList.add('evalfill');
+    view.innerHTML = `
+      <ol class="ef-steps">
+        <li data-s="1" class="on"><b>1</b> Read packet</li>
+        <li data-s="2"><b>2</b> Review</li>
+        <li data-s="3"><b>3</b> Fill eval</li>
+      </ol>
+      <section class="ef-card" data-s="1">
+        <h3>Read the Admit Packet</h3>
+        <p class="ef-hint">In WellSky, open the patient's chart and its <b>Document Storage</b> so the <b>Admit Packet</b> row(s) show.
+          Then open the <b>PT Initial Evaluation (E79)</b> in <b>Full Form View</b> for step 3.</p>
+        <div class="ef-row">
+          <button type="button" class="primary" data-a="read">Read admit packet</button>
+          <label class="ef-file">or choose a PDF <input type="file" accept="application/pdf" multiple data-a="file"></label>
+        </div>
+        <ul class="ef-docs"></ul>
+      </section>
+      <section class="ef-card" data-s="2" hidden>
+        <h3>What the packet says</h3>
+        <div class="ef-sum"></div>
+        <div class="ef-namechk"></div>
+        <ul class="ef-items"></ul>
+        <ul class="ef-notes"></ul>
+      </section>
+      <section class="ef-card" data-s="3" hidden>
+        <h3>Fill the eval</h3>
+        <div class="ef-opt"><span>Mode</span>
+          <div class="ef-seg" data-p="mode"><button type="button" data-v="guided">Guided steps</button><button type="button" data-v="quick">Quick fill</button></div>
+        </div>
+        <div class="ef-opt"><span>Values</span>
+          <div class="ef-seg" data-p="include"><button type="button" data-v="documented">Confident only</button><button type="button" data-v="both">Confident + inferred</button></div>
+        </div>
+        <div class="ef-opt"><span>Concerns</span>
+          <label class="ef-switch"><input type="checkbox" data-p="concerns"><i></i> Flag contradictory or dubious info</label>
+        </div>
+        <p class="ef-modehint"></p>
+        <div class="ef-row">
+          <button type="button" class="primary ef-go" data-a="start"></button>
+          <button type="button" data-a="stop" hidden>Stop guide</button>
+          <button type="button" data-a="clear">Clear highlights</button>
+        </div>
+        <div class="ef-result"></div>
+      </section>
+      <p class="status" role="status"></p>`;
+
+    const $ = s => view.querySelector(s);
+    const statusEl = $('.status');
+    const setStatus = (msg, err) => { statusEl.textContent = msg || ''; statusEl.classList.toggle('error', !!err); };
+    const save = () => ctx.prefs.set('evalfill', { ...prefs });
+
+    function stepTo(n) {
+      view.querySelectorAll('.ef-steps li').forEach(li => {
+        const s = +li.dataset.s;
+        li.classList.toggle('on', s === n);
+        li.classList.toggle('done', s < n);
+      });
+      view.querySelectorAll('.ef-card').forEach(c => { c.hidden = +c.dataset.s > n; });
+    }
+
+    // ---------- options ----------
+    function renderOptions() {
+      view.querySelectorAll('.ef-seg').forEach(seg => {
+        seg.querySelectorAll('button').forEach(b => b.classList.toggle('sel', prefs[seg.dataset.p] === b.dataset.v));
+      });
+      $('[data-p=concerns]').checked = !!prefs.concerns;
+      const items = state.extract ? state.extract.items.filter(it => EF.included(it, prefs.include)) : [];
+      $('.ef-go').textContent = prefs.mode === 'quick' ? `Quick fill ${items.length} value${items.length === 1 ? '' : 's'}` : `Start guided (${items.length} step${items.length === 1 ? '' : 's'})`;
+      $('.ef-go').disabled = state.running || !items.length || !state.nameOk;
+      $('.ef-modehint').textContent = prefs.mode === 'quick'
+        ? 'Fills every included empty field at once. Fields that already have something are left alone and outlined.'
+        : 'Walks down the form one field at a time: Accept, Skip or Back. You can also just type in the field.';
+      renderItems();
+    }
+
+    // ---------- review list ----------
+    function renderItems() {
+      const x = state.extract;
+      if (!x) return;
+      const s = EF.summarize(x.items);
+      $('.ef-sum').innerHTML = `
+        <span class="ef-chip doc">${s.documented} documented</span>
+        <span class="ef-chip inf">${s.inferred} inferred</span>
+        ${prefs.concerns ? `<span class="ef-chip con">${s.concerns} concern${s.concerns === 1 ? '' : 's'}</span>` : ''}
+        <span class="ef-muted">${x.patient?.name ? esc(x.patient.name) : ''}${x.patient?.dob ? ' · DOB ' + esc(x.patient.dob) : ''}</span>`;
+      $('.ef-items').innerHTML = x.items.map(it => {
+        const lvl = EF.level(it), con = prefs.concerns && EF.isConcern(it), inc = EF.included(it, prefs.include);
+        return `<li class="${lvl === 'documented' ? 'doc' : 'inf'}${con ? ' con' : ''}${inc ? '' : ' off'}" title="${inc ? '' : 'Not included with the current option'}">
+          <div class="ef-it-hd"><b>${esc(LABELS[it.id] || it.id)}</b><span class="ef-chip ${lvl === 'documented' ? 'doc' : 'inf'}">${lvl === 'documented' ? 'Documented' : 'Inferred'}</span></div>
+          <div class="ef-it-val">${esc(valueText(it))}</div>
+          ${it.note ? `<div class="${con ? 'ef-it-con' : 'ef-it-note'}">${con ? '⚠ ' : ''}${esc(it.note)}</div>` : ''}
+        </li>`;
+      }).join('') || '<li class="ef-empty">No values found.</li>';
+      $('.ef-notes').innerHTML = (x.notes || []).map(n => `<li>${esc(n)}</li>`).join('');
+    }
+
+    function renderNameCheck() {
+      const x = state.extract, el = $('.ef-namechk');
+      const pName = x?.patient?.name, cName = state.chart?.name;
+      if (!pName || !cName) {
+        state.nameOk = !!(x && x.items.length);
+        el.innerHTML = pName || cName ? `<p class="ef-warn">Couldn't compare the packet's patient with the chart. Make sure it's the right patient.</p>` : '';
+        return;
+      }
+      state.nameOk = EF.nameMatches(pName, cName);
+      el.innerHTML = state.nameOk ? `<p class="ef-ok">✓ Packet patient matches the chart (${esc(cName)}).</p>`
+        : `<p class="ef-warn">The packet is for <b>${esc(pName)}</b> but the open chart is <b>${esc(cName)}</b>.
+           <button type="button" data-a="sameAnyway">It's the same patient</button></p>`;
+    }
+
+    // ---------- MAIN-world scripts ----------
+    const ping = (ms = 500) => new Promise(resolve => {
+      const on = () => { clearTimeout(t); document.removeEventListener('wwp:ef:pong', on); resolve(true); };
+      const t = setTimeout(() => { document.removeEventListener('wwp:ef:pong', on); resolve(false); }, ms);
+      document.addEventListener('wwp:ef:pong', on);
+      document.dispatchEvent(new CustomEvent('wwp:ef:ping'));
+    });
+    async function ensureBridge() {
+      if (await ping()) return true;
+      await chrome.runtime.sendMessage({ type: 'wwp:injectEvalFill' }).catch(() => null);
+      return ping(1000);
+    }
+    function ask(type, resultType, detail, ms = 8000) {
+      const id = Math.random().toString(36).slice(2);
+      return new Promise(resolve => {
+        const on = e => {
+          let d; try { d = JSON.parse(e.detail); } catch { return; }
+          if (d.id !== id) return;
+          clearTimeout(t); document.removeEventListener(resultType, on); resolve(d);
+        };
+        const t = setTimeout(() => { document.removeEventListener(resultType, on); resolve({ ok: false, error: 'WellSky didn\'t answer.' }); }, ms);
+        document.addEventListener(resultType, on);
+        document.dispatchEvent(new CustomEvent(type, { detail: JSON.stringify({ ...detail, id }) }));
+      });
+    }
+
+    // ---------- step 1: read ----------
+    async function useResults(results, label) {
+      const x = EF.mergeExtracts(results);
+      state.extract = x;
+      if (!x.items.length) {
+        setStatus(`${label}: no values found. ${(x.notes || []).join(' ')}`, true);
+        stepTo(1);
+        return;
+      }
+      renderNameCheck();
+      stepTo(3);
+      renderOptions();
+      setStatus(`${label}: ${x.items.length} value${x.items.length === 1 ? '' : 's'} found. Open the PT eval in Full Form View, then start.`);
+    }
+
+    function extractPages(pages, what) {
+      if (!pages.some(p => p.trim())) return { items: [], notes: [`${what} has no text (a scanned image). It can't be read yet.`] };
+      return PX.extract(pages);
+    }
+
+    async function readFromChart() {
+      if (state.readBusy) return;
+      state.readBusy = true;
+      setStatus('Looking for the Admit Packet…');
+      try {
+        if (!await ensureBridge()) throw new Error('Couldn\'t reach WellSky. Refresh the page (F5) and try again.');
+        const res = await ask('wwp:ef:docs', 'wwp:ef:docsResult', {});
+        if (!res.ok) throw new Error(res.error);
+        state.chart = res.patient;
+        state.docs = res.docs.filter(d => d.url);
+        $('.ef-docs').innerHTML = res.docs.map(d => `<li>📄 ${esc(d.desc)}${d.date ? ' · ' + esc(d.date) : ''} <span class="ef-muted">${esc(d.file || 'no file name')}</span></li>`).join('');
+        if (!state.docs.length) {
+          throw new Error(res.docs.length ? 'Found the Admit Packet row but not its file name. Use "choose a PDF" for now.'
+            : `No Admit Packet found in ${res.patient.name || 'this chart'}. Open Document Storage first${res.fields?.length ? '' : ''}, or choose the PDF.`);
+        }
+        const results = [];
+        for (const [i, d] of state.docs.entries()) {
+          setStatus(`Reading packet ${i + 1} of ${state.docs.length}…`);
+          const r = await fetch(new URL(d.url, location.href), { credentials: 'include' });
+          if (!r.ok) throw new Error(`Couldn't download ${d.file} (HTTP ${r.status}).`);
+          const buf = await r.arrayBuffer();
+          if (!/^%PDF/.test(new TextDecoder().decode(buf.slice(0, 5)))) throw new Error(`${d.file} didn't come back as a PDF.`);
+          results.push(extractPages(await pdfPages(buf), d.file));
+        }
+        await useResults(results, state.docs.length > 1 ? `${state.docs.length} packets` : 'Admit Packet');
+      } catch (e) {
+        setStatus(e.message, true);
+      } finally {
+        state.readBusy = false;
+      }
+    }
+
+    async function readFiles(files) {
+      if (!files.length) return;
+      setStatus('Reading the PDF…');
+      try {
+        // The chart name for the patient check, when a chart is open.
+        if (await ensureBridge()) { const res = await ask('wwp:ef:docs', 'wwp:ef:docsResult', {}); if (res.ok) state.chart = res.patient; }
+        const results = [];
+        for (const f of files) results.push(extractPages(await pdfPages(await f.arrayBuffer()), f.name));
+        $('.ef-docs').innerHTML = [...files].map(f => `<li>📄 ${esc(f.name)}</li>`).join('');
+        await useResults(results, files.length > 1 ? `${files.length} PDFs` : files[0].name);
+      } catch (e) {
+        setStatus(`Couldn't read the PDF: ${e.message}`, true);
+      }
+    }
+
+    // ---------- step 3: fill ----------
+    let listening = false;
+    function listen() {
+      if (listening) return;
+      listening = true;
+      document.addEventListener('wwp:ef:status', e => { try { const { msg, err } = JSON.parse(e.detail); if (msg) { setStatus(msg, err); ctx.toast(msg, err); } } catch { /* not ours */ } });
+      document.addEventListener('wwp:ef:started', e => {
+        let d; try { d = JSON.parse(e.detail); } catch { return; }
+        if (d.unresolved?.length) setStatus(`${d.unresolved.length} value(s) didn't match a field on this form: ${d.unresolved.join(', ')}`, true);
+      });
+      document.addEventListener('wwp:ef:done', e => {
+        let d; try { d = JSON.parse(e.detail); } catch { return; }
+        state.running = false;
+        $('[data-a=stop]').hidden = true;
+        ctx.show();
+        let msg;
+        if (d.error) msg = d.error;
+        else if (d.mode === 'quick') msg = `Quick fill: ${d.applied} filled${d.kept ? `, ${d.kept} already filled (left alone)` : ''}${d.mismatch ? `, ${d.mismatch} didn't take` : ''}. Review, then Save in WellSky.`;
+        else msg = `Guided ${d.reason === 'end' ? 'done' : 'stopped'}: ${d.accepted} accepted, ${d.skipped} skipped of ${d.total}. Review, then Save in WellSky.`;
+        $('.ef-result').innerHTML = `<p class="${d.error ? 'ef-warn' : 'ef-ok'}">${esc(msg)}</p>`;
+        setStatus(d.error ? msg : '', !!d.error);
+        ctx.toast(msg, !!d.error);
+        renderOptions();
+      });
+    }
+
+    async function start() {
+      if (state.running || !state.extract) return;
+      if (!await ensureBridge()) { setStatus('Couldn\'t reach WellSky. Refresh the page (F5) and try again.', true); return; }
+      listen();
+      state.running = true;
+      renderOptions();
+      $('.ef-result').innerHTML = '';
+      $('[data-a=stop]').hidden = prefs.mode !== 'guided';
+      if (prefs.mode === 'guided') ctx.hide();
+      const values = { items: state.extract.items.filter(it => EF.included(it, prefs.include)) };
+      document.dispatchEvent(new CustomEvent('wwp:ef:start', { detail: JSON.stringify({ values, mode: prefs.mode, include: prefs.include, concerns: prefs.concerns }) }));
+    }
+
+    // ---------- events ----------
+    view.addEventListener('click', e => {
+      const seg = e.target.closest('.ef-seg button');
+      if (seg) { prefs[seg.parentElement.dataset.p] = seg.dataset.v; save(); renderOptions(); return; }
+      const b = e.target.closest('[data-a]');
+      if (!b || b.tagName === 'INPUT') return;
+      const a = b.dataset.a;
+      if (a === 'read') readFromChart();
+      if (a === 'start') start();
+      if (a === 'stop') document.dispatchEvent(new CustomEvent('wwp:ef:stop'));
+      if (a === 'clear') { document.dispatchEvent(new CustomEvent('wwp:ef:clear')); $('.ef-result').innerHTML = ''; }
+      if (a === 'sameAnyway') { state.nameOk = true; $('.ef-namechk').innerHTML = '<p class="ef-ok">Patient confirmed by you.</p>'; renderOptions(); }
+    });
+    view.addEventListener('change', e => {
+      if (e.target.dataset.a === 'file') { readFiles([...e.target.files]); e.target.value = ''; }
+      if (e.target.dataset.p === 'concerns') { prefs.concerns = e.target.checked; save(); renderOptions(); }
+    });
+
+    (async () => {
+      Object.assign(prefs, DEFAULTS, (await ctx.prefs.get('evalfill')) || {});
+      renderOptions();
+    })();
+  }
+})();

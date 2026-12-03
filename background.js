@@ -110,6 +110,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   return true;
 });
 
+// Eval Fill: same idea for the PT eval filler and its guide (MAIN world).
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg?.type !== "wwp:injectEvalFill" || sender.id !== chrome.runtime.id || !sender.tab?.id) return;
+  if (!/^https:\/\/[^/]+\.specialtycare\.wellsky\.com\//.test(sender.url ?? "")) return;
+  chrome.scripting
+    .executeScript({ target: { tabId: sender.tab.id, frameIds: [sender.frameId ?? 0] }, files: ["modules/evalfill/pt-eval-filler.js", "modules/evalfill/guide.js"], world: "MAIN" })
+    .then(() => sendResponse({ ok: true }))
+    .catch((e) => sendResponse({ ok: false, error: e.message }));
+  return true;
+});
+
 // Toolbar button. If the dashboard doesn't answer (the page was open before an
 // update or reload, or is still loading), load it into the page and try again.
 // When it still can't open, the button shows a red "!" and its tooltip says why.

@@ -359,3 +359,57 @@ td.tot { font-weight: 600; border-left: 1px solid var(--line); }
 .caseload .cl-act button:hover { background: var(--chrome); color: #fff; }
 .caseload .cl-act .cl-link { border-color: transparent; text-decoration: underline; }
 .caseload .cl-legend { font-size: 11px; color: var(--muted); max-width: 80ch; }
+
+/* Eval Fill tab (modules/evalfill/tab.js) */
+.evalfill { padding-bottom: 8px; }
+.evalfill .ef-steps { display: flex; gap: 4px; list-style: none; margin: 0; padding: 10px 14px 4px; }
+.evalfill .ef-steps li { flex: 1; display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 14px;
+  font-size: 12px; color: var(--muted); background: #eef2f6; }
+.evalfill .ef-steps li b { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%;
+  background: #cfd8e1; color: #fff; font-size: 11px; }
+.evalfill .ef-steps li.on { color: #1f2a36; background: #e3effb; font-weight: 600; }
+.evalfill .ef-steps li.on b { background: var(--chrome); }
+.evalfill .ef-steps li.done b { background: var(--met); }
+.evalfill .ef-card { margin: 8px 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.evalfill .ef-card h3 { margin: 0 0 6px; font-size: 13px; }
+.evalfill .ef-hint, .evalfill .ef-modehint { margin: 0 0 8px; font-size: 12px; color: var(--muted); }
+.evalfill .ef-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.evalfill .ef-row button:not(.primary) { padding: 4px 10px; border: 1px solid #b9c6d3; border-radius: 4px; background: #fff; font-size: 12px; cursor: pointer; }
+.evalfill .ef-file { font-size: 12px; color: var(--muted); cursor: pointer; }
+.evalfill .ef-file input { font-size: 11px; max-width: 190px; }
+.evalfill .ef-docs, .evalfill .ef-items, .evalfill .ef-notes { list-style: none; margin: 6px 0 0; padding: 0; }
+.evalfill .ef-docs li { font-size: 12px; padding: 2px 0; }
+.evalfill .ef-muted { color: var(--muted); font-size: 11px; }
+.evalfill .ef-sum { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
+.evalfill .ef-chip { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 11px; font-weight: 700; }
+.evalfill .ef-chip.doc { background: #dff1e5; color: var(--met); }
+.evalfill .ef-chip.inf { background: #fff3c4; color: #8a5a00; }
+.evalfill .ef-chip.con { background: #fbe3df; color: var(--short); }
+.evalfill .ef-items { max-height: 320px; overflow: auto; }
+.evalfill .ef-items li { padding: 6px 8px; margin-bottom: 4px; border-radius: 5px; border-left: 4px solid; font-size: 12px; }
+.evalfill .ef-items li.doc { border-color: #4caf50; background: #f3faf5; }
+.evalfill .ef-items li.inf { border-color: #f2c200; background: #fffbea; }
+.evalfill .ef-items li.con { box-shadow: inset 0 0 0 1px #e9a397; }
+.evalfill .ef-items li.off { opacity: .45; }
+.evalfill .ef-it-hd { display: flex; justify-content: space-between; gap: 6px; }
+.evalfill .ef-it-val { margin-top: 2px; white-space: pre-wrap; }
+.evalfill .ef-it-note { margin-top: 2px; color: var(--muted); font-size: 11px; }
+.evalfill .ef-it-con { margin-top: 3px; color: var(--short); font-size: 11px; font-weight: 600; }
+.evalfill .ef-notes li { font-size: 11px; color: var(--muted); }
+.evalfill .ef-ok { margin: 4px 0; font-size: 12px; color: var(--met); }
+.evalfill .ef-warn { margin: 4px 0; font-size: 12px; color: var(--short); }
+.evalfill .ef-warn button { margin-left: 6px; padding: 2px 8px; border: 1px solid #b9c6d3; border-radius: 4px; background: #fff; font-size: 11px; cursor: pointer; }
+.evalfill .ef-opt { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; font-size: 12px; }
+.evalfill .ef-opt > span { width: 64px; color: var(--muted); }
+.evalfill .ef-seg { display: inline-flex; border: 1px solid #b9c6d3; border-radius: 6px; overflow: hidden; }
+.evalfill .ef-seg button { padding: 4px 10px; border: 0; background: #fff; font-size: 12px; cursor: pointer; }
+.evalfill .ef-seg button + button { border-left: 1px solid #b9c6d3; }
+.evalfill .ef-seg button.sel { background: var(--chrome); color: #fff; font-weight: 600; }
+.evalfill .ef-switch { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.evalfill .ef-switch input { position: absolute; opacity: 0; }
+.evalfill .ef-switch i { position: relative; width: 30px; height: 16px; border-radius: 8px; background: #cfd8e1; transition: background .15s; }
+.evalfill .ef-switch i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; transition: left .15s; }
+.evalfill .ef-switch input:checked + i { background: var(--short); }
+.evalfill .ef-switch input:checked + i::after { left: 16px; }
+.evalfill .ef-go:disabled { opacity: .5; cursor: default; }
+.evalfill .ef-empty { color: var(--muted); }

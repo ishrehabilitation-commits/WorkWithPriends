@@ -93,11 +93,27 @@ picker in the header applies to every tab.
   selects the last daily note and presses WellSky's Copy. If a step isn't
   found, it stops and says what to click. **Copy missed notes** copies room,
   patient and missed days. Tests: `node --test modules/caseload/test/*.test.js`.
+- **Eval Fill**: fills the PT Initial Evaluation LTCH (E79) from the patient's
+  Admit Packet. Open the chart's **Document Storage** so the Admit Packet row(s)
+  show and press **Read admit packet** (every Admit Packet is read; the first one
+  with a value wins), or choose the PDF yourself. The tab lists what it found:
+  **documented** values in green, **inferred** ones in yellow, and **concerns**
+  (packet info that contradicts itself or looks overstated) in red when that
+  switch is on. It checks the packet's patient against the open chart. Open the
+  eval in **Full Form View** and pick a mode: **Guided steps** walks down the form
+  with a callout at each field (Accept, Skip, Back; Enter, arrow keys, Esc), and
+  **Quick fill** fills every included empty field at once. Either way you press
+  the start button. **Confident only** or **Confident + inferred** picks which
+  values are used. Filled fields are never overwritten unless you press Replace
+  on that step, and nothing is saved: review and press Save in WellSky. Mode,
+  values and concerns are saved per user. Packets that are scanned images (no
+  text) can't be read yet. Tests: `node --test modules/evalfill/test/*.test.js`.
 
 **Settings** (the gear in the header) are saved per WellSky user name in this
 browser: which tabs to show and your default facility (Shreveport unless you
 pick Bossier). Coworkers who share a computer keep their own. The Caseload
-tab's discipline, LTAC/IRF choice and workload are saved the same way.
+tab's discipline, LTAC/IRF choice and workload, and the Eval Fill options,
+are saved the same way.
 
 Nothing is stored outside the browser. All tabs call WellSky with the session
 you are already signed in with.
@@ -182,6 +198,11 @@ the helper in `updater/` and reloads the extension. To ship an update, bump
   older split-D layout).
   Tests: `node --test modules/census/test/*.test.js`
   (made-up data only).
+- `modules/evalfill/`: `tab.js` (Eval Fill tab, reads PDFs with pdf.js from
+  `lib/pdfjs/`), `packet-extractor.js` (packet text to E79 values),
+  `evalfill-data.js` (levels, concerns, name check), and in the page
+  `pt-eval-filler.js` (finds and sets E79 fields, never saves) and `guide.js`
+  (Document Storage lookup, guided and quick fill).
 - `background.js`: session cookies, the update check, the toolbar button and
   the LTRAX sync.
 - `page-bridge.js`: reads the signed-in WellSky user ID for the minutes tab.
