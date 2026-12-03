@@ -1,0 +1,352 @@
+/*
+ * WorkWithPriends – Caseload tab (extension world).
+ * A tight, sortable list of the patients on your discipline's caseload (plus
+ * anyone with an order who still needs an eval) at the header's facility:
+ * room, patient, whether today's note is written and by whom, assistant visit
+ * count since the last PT/OT visit, and work days with no note. Star patients
+ * to build your own workload. "+ Note" opens the chart's Notes and presses Add.
+ * The census pull is shared with the Census tab (census/loader.js); note
+ * headers come from dataHub EMRFRMHDR; logic is in caseload-data.js.
+ */
+(() => {
+  const WS = window.WWPCensus;
+  const CL = window.WWPCaseload;
+  const { getSession, getUserId, dataHub, json, loadCensus } = window.WWPWellSky;
+  const NOTES_LOOKBACK_DAYS = 45;          // enough for the 30-day supervision rule
+  const ROLE_CACHE_DAYS = 14;
+
+  // Author -> 'therapist' | 'assistant' | null, from HXHDISPLU, cached in this browser.
+  async function authorRoles(authors, list) {
+    const { clAuthors = {} } = await chrome.storage.local.get('clAuthors');
+    const fresh = a => clAuthors[a] && Date.now() - clAuthors[a].at < (clAuthors[a].entries ? ROLE_CACHE_DAYS : 1) * 86400000;
+    const todo = authors.filter(a => a && !fresh(a));
+    if (todo.length) {
+      const { token } = await getSession();
+      const userId = await getUserId();
+      const queue = todo.slice();
+      await Promise.all(Array.from({ length: 4 }, async () => {
+        while (queue.length) {
+          const a = queue.shift();
+          let entries = null;
+          try {
+            const res = await json('/Interactant/get/HXHDISPLU', CL.buildDisciplinesBody({ userId, token, user: a }));
+            if (res.ok) entries = CL.parseDisciplines(res.text);
+          } catch { /* unknown author */ }
+          clAuthors[a] = { entries: entries && entries.length ? entries : null, at: Date.now() };
+        }
+      }));
+      chrome.storage.local.set({ clAuthors });
+    }
+    return new Map(authors.map(a => [a, CL.authorRole(clAuthors[a]?.entries, list)]));
+  }
+
+  async function loadNotes(fac, list, forms, fromYmd) {
+    const { token } = await getSession();
+    const res = await Promise.all(forms.map(f => dataHub(CL.noteFormQuery(fac, f, fromYmd), token)));
+    const rows = [], hits = [], warnings = [];
+    res.forEach((r, i) => {
+      try { const d = WS.parseDataHub(r.text); rows.push(...d); hits.push([forms[i], d.length]); }
+      catch (e) { hits.push([forms[i], null]); warnings.push(`${forms[i]}: ${e.message}`); }
+    });
+    return { idx: CL.indexNotes({ [list]: rows }), hits, warnings };
+  }
+
+  WWP.addTab({ id: 'caseload', label: 'Caseload', init });
+
+  function init(view, ctx) {
+    const { esc } = ctx;
+    const DEFAULTS = { disc: null, typePref: 'ltac', scope: 'all', team: '', lookback: 14, forms: {}, workload: {} };
+    const prefs = structuredClone(DEFAULTS);
+    const state = { user: null, census: null, items: [], loaded: false, busy: false, facility: null, list: 'PT',
+      hits: [], sort: { key: 'room', dir: 1 }, filter: '' };
+
+    view.classList.add('caseload');
+    view.innerHTML = `
+      <form class="controls">
+        <button type="submit" class="primary">Refresh</button>
+        <label>Discipline <select name="disc">${CL.USER_DISCIPLINES.map(d => `<option value="${d}">${d}</option>`).join('')}</select></label>
+        <label>Patients <select name="typePref"><option value="ltac">LTAC</option><option value="irf">IRF</option><option value="both">Both</option></select></label>
+        <label>Show <select name="scope"><option value="mine">My workload</option><option value="all">Everyone on the list</option></select></label>
+        <label>Team <select name="team"><option value="">All</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></label>
+        <label>Search <input name="search" type="search" placeholder="Name or room"></label>
+      </form>
+      <div class="controls cl-tools">
+        <button type="button" data-a="addShown" title="Add every patient shown to your workload">Add shown to workload</button>
+        <button type="button" data-a="clearWork">Clear workload</button>
+        <button type="button" data-a="copyMissed" title="Copies room, patient and the days with no note">Copy missed notes</button>
+        <label class="disch">Missed days, last <select name="lookback"><option>7</option><option>14</option><option>30</option></select> days</label>
+        <span class="cl-who"></span>
+      </div>
+      <p class="status" role="status"></p>
+      <div class="view">
+        <div class="cl-stats"></div>
+        <table class="cl-list">
+          <thead><tr>
+            <th class="cl-star" title="On my workload">★</th>
+            <th data-key="room">Room</th><th data-key="name">Patient</th>
+            <th data-key="today">Today</th><th data-key="visit" class="cl-visithd">Visit</th>
+            <th data-key="missed">No note</th><th></th>
+          </tr></thead>
+          <tbody><tr><td colspan="7" class="cl-empty">Refresh to load your caseload.</td></tr></tbody>
+        </table>
+        <details class="cl-forms">
+          <summary>Note forms</summary>
+          <p>The daily note forms counted for this list, one per line, exactly as WellSky names them. Evaluations come from the census.</p>
+          <textarea name="forms" rows="5" spellcheck="false"></textarea>
+          <p><button type="button" data-a="saveForms">Save forms</button> <button type="button" data-a="resetForms">Use defaults</button></p>
+          <ul class="cl-hits"></ul>
+        </details>
+        <p class="cl-legend">Missed days skip weekends and New Year's Day, Good Friday, Memorial Day, July 4, Thanksgiving, Christmas Eve and Christmas Day.
+          PT list: the PT has to make the 12th visit and see the patient at least every 30 days (orange at visit 12 or day 25, red past it).</p>
+      </div>`;
+
+    const $ = s => view.querySelector(s);
+    const statusEl = $('.status');
+    const setStatus = (msg, err) => { statusEl.textContent = msg || ''; statusEl.classList.toggle('error', !!err); };
+    const today = () => CL.ymd(new Date());
+    const wlKey = () => `${state.facility || ctx.facility()}:${state.list}`;
+    const workload = () => new Set(prefs.workload[wlKey()] || []);
+    const save = () => ctx.prefs.set('caseload', prefs);
+    const formsFor = list => prefs.forms[list] || CL.NOTE_FORMS[list];
+    const assistantLabel = { PT: 'PTA', OT: 'COTA', ST: 'SLPA' };
+
+    function rebuild() {
+      if (!state.census) return;
+      state.items = CL.buildList(state.census.patients, state.list, state.notes, state.roles,
+        { today: today(), lookbackDays: prefs.lookback, typePref: prefs.typePref });
+    }
+
+    const FILTERS = {
+      written: i => i.written, notyet: i => !i.written && !i.needsEval && i.workDay,
+      need: i => i.needsEval, missed: i => i.missing.length > 0,
+      due: i => !!i.supervision?.level,
+    };
+    function visible() {
+      const q = $('[name=search]').value.trim().toLowerCase();
+      const wl = workload();
+      const { key, dir } = state.sort;
+      const todayRank = i => (i.needsEval ? 0 : !i.written ? 1 : 2);
+      const val = i => ({ room: i.room, name: i.name, today: todayRank(i), visit: i.supervision?.visitsSince ?? -1, missed: i.missing.length })[key];
+      return state.items
+        .filter(i => prefs.scope !== 'mine' || wl.has(i.acct))
+        .filter(i => !prefs.team || String(i.row.team || '') === prefs.team)
+        .filter(i => !state.filter || FILTERS[state.filter](i))
+        .filter(i => !q || `${i.name} ${i.room}`.toLowerCase().includes(q))
+        .sort((a, b) => { const x = val(a), y = val(b); return (x > y ? 1 : x < y ? -1 : 0) * dir || a.room.localeCompare(b.room); });
+    }
+
+    function todayCell(i) {
+      if (i.needsEval) {
+        const o = i.row[state.list].order;
+        return `<span class="cl-tag need">Needs eval</span>${o ? `<div class="cl-sub" title="${esc(o.text)}">Ordered ${esc(CL.mmdd(o.date))}</div>` : ''}`;
+      }
+      if (i.written) return `<span class="cl-tag ok" title="${esc(i.todayForms.join(', '))}">✓ Written</span><div class="cl-sub">${esc(i.writtenBy.join(', ') || '?')}</div>`;
+      if (!i.workDay) return `<span class="cl-muted">${esc(CL.holidayName(today()) || 'Weekend')}</span>`;
+      const last = i.lastNote ? `Last ${CL.mmdd(i.lastNote.date)}${i.lastNote.by ? ' · ' + i.lastNote.by : ''}` : '';
+      return `<span class="cl-tag todo">Not yet</span><div class="cl-sub">${esc(last)}</div>`;
+    }
+
+    function visitCell(i) {
+      const s = i.supervision;
+      if (!s || state.list === 'ST') return '';
+      const asst = assistantLabel[state.list];
+      const label = s.todayVisit === 0 ? `${state.list} visit` : `${asst} visit ${s.todayVisit}`;
+      const tip = `Last ${state.list} visit ${CL.mmdd(s.lastTherapist)} (${s.daysSince} days ago), ${s.visitsSince} visit(s) since.`
+        + (s.rule ? ` ${state.list} must make visit ${s.rule.visits} and see the patient by ${CL.mmdd(s.dueBy)}.` : '')
+        + (s.unknownAuthors ? ' Some notes were written by someone whose discipline couldn\'t be looked up, so this count may be off.' : '');
+      const flag = s.level === 'overdue' ? `<span class="cl-tag need">${state.list} overdue</span>` : s.level === 'due' ? `<span class="cl-tag due">${state.list} due</span>` : '';
+      return `<div title="${esc(tip)}">${esc(label)}${s.unknownAuthors ? '<sup>?</sup>' : ''} ${flag}</div><div class="cl-sub">${esc(state.list)} ${esc(CL.mmdd(s.lastTherapist))} · ${esc(s.daysSince)}d</div>`;
+    }
+
+    function missedCell(i) {
+      if (!i.missing.length) return '';
+      const shown = i.missing.slice(-5).map(d => `<span class="cl-day">${esc(CL.mmdd(d))}</span>`).join('');
+      return `${i.missing.length > 5 ? `<span class="cl-more" title="${esc(i.missing.map(CL.mmdd).join(', '))}">+${i.missing.length - 5}</span>` : ''}${shown}`;
+    }
+
+    function render() {
+      const items = state.items;
+      const wl = workload();
+      const mine = items.filter(i => wl.has(i.acct));
+      const scoped = prefs.scope === 'mine' ? mine : items;
+      ctx.setCount(scoped.filter(i => (FILTERS.notyet(i) || i.needsEval)).length);
+      $('.cl-visithd').hidden = state.list === 'ST';
+      if (!state.loaded) return;
+
+      const tiles = [
+        ['', 'Patients', scoped.length, 'Show everyone in this view'],
+        ['written', 'Written today', scoped.filter(FILTERS.written).length],
+        ['notyet', 'Not yet', scoped.filter(FILTERS.notyet).length],
+        ['need', 'Needs eval', scoped.filter(FILTERS.need).length],
+        ['missed', `No note (${prefs.lookback}d)`, scoped.filter(FILTERS.missed).length],
+        ...(CL.SUPERVISION[state.list] ? [['due', `${state.list} visit due`, scoped.filter(FILTERS.due).length]] : []),
+      ];
+      $('.cl-stats').innerHTML = tiles.map(([f, l, n, tip]) =>
+        `<div class="cl-stat${state.filter === f ? ' on' : ''}" role="button" tabindex="0" data-f="${f}" title="${esc(tip || 'Show only these (click again for all)')}"><b>${n}</b><span>${esc(l)}</span></div>`).join('');
+
+      const rows = visible();
+      $('.cl-list tbody').innerHTML = rows.map(i => {
+        const cls = i.needsEval ? 'need' : i.written ? 'ok' : i.missing.length ? 'miss' : '';
+        const team = i.row.team ? `<span class="cl-team" title="Team ${esc(i.row.team)}">T${esc(i.row.team)}</span>` : '';
+        const ev = i.row[state.list].evalDate;
+        return `<tr class="${cls}">
+          <td class="cl-star"><button type="button" data-star="${esc(i.acct)}" aria-pressed="${wl.has(i.acct)}" title="${wl.has(i.acct) ? 'Remove from' : 'Add to'} my workload">${wl.has(i.acct) ? '★' : '☆'}</button></td>
+          <td class="cl-room">${esc(i.room || '—')}</td>
+          <td><div class="cl-name">${esc(i.name)}</div><div class="cl-sub"><span class="cl-type t-${esc(i.row.type)}">${esc(WS.TYPE_LABEL[i.row.type])}</span> ${team}${ev ? ` Eval ${esc(CL.mmdd(ev))}` : ''}</div></td>
+          <td>${todayCell(i)}</td>
+          <td class="cl-visit"${state.list === 'ST' ? ' hidden' : ''}>${visitCell(i)}</td>
+          <td class="cl-missed">${missedCell(i)}</td>
+          <td class="cl-act"><button type="button" data-add="${esc(i.acct)}" title="Open the chart's Notes and press Add">${i.needsEval ? '+ Eval' : '+ Note'}</button>
+            <button type="button" class="cl-link" data-open="${esc(i.acct)}" title="Open the chart's Notes">Notes</button></td>
+        </tr>`;
+      }).join('') || `<tr><td colspan="7" class="cl-empty">${prefs.scope === 'mine' && !mine.length
+        ? 'Your workload is empty. Switch Show to "Everyone on the list" and tap ☆ to add patients.'
+        : 'No patients match.'}</td></tr>`;
+
+      view.querySelectorAll('.cl-list th[data-key]').forEach(th => {
+        th.dataset.sorted = th.dataset.key === state.sort.key ? (state.sort.dir > 0 ? 'asc' : 'desc') : '';
+      });
+      $('.cl-hits').innerHTML = state.hits.map(([f, n]) => `<li>${esc(f)}: ${n == null ? "couldn't load" : `${n} note${n === 1 ? '' : 's'}`}</li>`).join('');
+    }
+
+    function syncControls() {
+      $('[name=disc]').value = prefs.disc;
+      $('[name=typePref]').value = prefs.typePref;
+      $('[name=scope]').value = prefs.scope;
+      $('[name=team]').value = prefs.team;
+      $('[name=lookback]').value = String(prefs.lookback);
+      $('[name=forms]').value = formsFor(state.list).join('\n');
+      const u = state.user;
+      const detected = u && CL.disciplineFromText(u.bppid || u.userClass);
+      $('.cl-who').textContent = u?.userId
+        ? `${u.userId}${u.bppid ? ` · WellSky discipline: ${u.bppid}` : ''}${detected && detected !== prefs.disc ? ` (detected ${detected})` : ''}`
+        : '';
+    }
+
+    async function loadPrefs() {
+      state.user = await ctx.user();
+      Object.assign(prefs, structuredClone(DEFAULTS), (await ctx.prefs.get('caseload')) || {});
+      if (!prefs.disc) prefs.disc = CL.disciplineFromText(state.user.bppid) || CL.disciplineFromText(state.user.userClass) || 'PT';
+      state.list = CL.listFor(prefs.disc) || 'PT';
+      syncControls();
+    }
+
+    async function refresh() {
+      if (state.busy) return;
+      state.busy = true;
+      $('button[type=submit]').disabled = true;
+      const fac = ctx.facility();
+      try {
+        if (!state.user?.userId) await loadPrefs();
+        const list = state.list;
+        const census = await loadCensus(fac, 1, setStatus);
+        setStatus(`Pulling ${CL.LIST_LABEL[list]} notes…`);
+        const notes = await loadNotes(fac, list, formsFor(list), CL.addDays(today(), -NOTES_LOOKBACK_DAYS));
+        const authors = new Set();
+        for (const arr of notes.idx.get(list).values()) arr.forEach(n => authors.add(n.by));
+        census.patients.forEach(p => p[list]?.evalBy && authors.add(p[list].evalBy));
+        setStatus('Checking who wrote as therapist or assistant…');
+        const roles = await authorRoles([...authors].filter(Boolean), list).catch(() => new Map());
+        Object.assign(state, { census, notes: notes.idx, roles, hits: notes.hits, facility: fac, loaded: true });
+        // Patients who left drop off the workload.
+        const here = new Set(census.patients.map(p => p.acct));
+        const wl = prefs.workload[wlKey()] || [];
+        if (wl.some(a => !here.has(a))) { prefs.workload[wlKey()] = wl.filter(a => here.has(a)); save(); }
+        rebuild();
+        render();
+        const warn = [...census.warnings, ...notes.warnings];
+        const none = notes.hits.every(([, n]) => !n);
+        if (none) warn.unshift('No notes found for these form names; check Note forms below');
+        const at = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+        setStatus(`Updated ${at}${warn.length ? ' · ' + warn.join('; ') : ''}`, warn.length > 0);
+      } catch (e) {
+        setStatus(e.message, true);
+      } finally {
+        state.busy = false;
+        $('button[type=submit]').disabled = false;
+      }
+    }
+
+    // ---------- open chart / add note (bridge.js in the page) ----------
+    let opening = false;
+    document.addEventListener('wwp:cl:status', e => {
+      try { const { msg, err } = JSON.parse(e.detail); if (opening && msg) { setStatus(msg, err); ctx.toast(msg, err); } } catch { /* not ours */ }
+    });
+    function openChart(acct, add) {
+      if (opening) return;
+      const i = state.items.find(x => x.acct === acct);
+      if (!i) return;
+      opening = true;
+      const done = new Promise(resolve => {
+        const on = e => { document.removeEventListener('wwp:cl:opened', on); try { resolve(JSON.parse(e.detail)); } catch { resolve({ ok: false, error: 'No answer from WellSky.' }); } };
+        document.addEventListener('wwp:cl:opened', on);
+      });
+      ctx.hide();
+      document.dispatchEvent(new CustomEvent('wwp:cl:open', { detail: JSON.stringify({ lv6: state.facility, account: acct, mrn: i.row.mrn || '', add, disc: prefs.disc }) }));
+      done.then(res => {
+        opening = false;
+        if (!res.ok) { setStatus(res.error, true); ctx.toast(res.error, true); return; }
+        const msg = res.error || (res.added
+          ? `${i.name}: ${res.picked ? `${prefs.disc} is picked; choose` : 'pick your discipline and'} the ${i.needsEval ? 'evaluation' : 'daily note'} form.`
+          : `${i.name}: Notes are open.`);
+        setStatus(msg); ctx.toast(msg, !!res.error);
+      });
+    }
+
+    // ---------- events ----------
+    view.addEventListener('submit', e => { e.preventDefault(); refresh(); });
+    view.addEventListener('input', e => { if (e.target.name === 'search') render(); });
+    view.addEventListener('change', e => {
+      const n = e.target.name;
+      if (n === 'disc') {
+        prefs.disc = e.target.value;
+        const list = CL.listFor(prefs.disc);
+        save();
+        if (list !== state.list) { state.list = list; state.items = []; state.loaded = false; syncControls(); render(); refresh(); }
+      }
+      if (n === 'typePref' || n === 'scope' || n === 'team') { prefs[n] = e.target.value; save(); rebuild(); render(); }
+      if (n === 'lookback') { prefs.lookback = Number(e.target.value) || 14; save(); rebuild(); render(); }
+    });
+    const tileKey = e => { const t = e.target.closest('.cl-stat'); if (t) { state.filter = state.filter === t.dataset.f ? '' : t.dataset.f; render(); } return t; };
+    view.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.closest?.('.cl-stat')) { e.preventDefault(); tileKey(e); } });
+    view.addEventListener('click', async e => {
+      if (tileKey(e)) return;
+      const th = e.target.closest('.cl-list th[data-key]');
+      if (th) { const k = th.dataset.key; state.sort = { key: k, dir: state.sort.key === k ? -state.sort.dir : 1 }; render(); return; }
+      const star = e.target.closest('[data-star]');
+      if (star) {
+        const wl = workload(); const a = star.dataset.star;
+        wl.has(a) ? wl.delete(a) : wl.add(a);
+        prefs.workload[wlKey()] = [...wl]; save(); render(); return;
+      }
+      const add = e.target.closest('[data-add]'); if (add) { openChart(add.dataset.add, true); return; }
+      const open = e.target.closest('[data-open]'); if (open) { openChart(open.dataset.open, false); return; }
+      const a = e.target.closest('button[data-a]')?.dataset.a;
+      if (a === 'saveForms' || a === 'resetForms') {
+        const lines = $('[name=forms]').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+        if (a === 'resetForms' || !lines.length) delete prefs.forms[state.list]; else prefs.forms[state.list] = lines;
+        save(); syncControls(); refresh(); return;
+      }
+      if (!a) return;
+      if (!state.loaded) { setStatus('Nothing loaded yet. Click Refresh first.', true); return; }
+      if (a === 'addShown') {
+        const wl = workload(); visible().forEach(i => wl.add(i.acct));
+        prefs.workload[wlKey()] = [...wl]; save(); render();
+      }
+      if (a === 'clearWork') { prefs.workload[wlKey()] = []; save(); render(); }
+      if (a === 'copyMissed') {
+        const text = CL.missingText(visible());
+        if (!text) { setStatus('No missed notes in this view.'); return; }
+        try { await navigator.clipboard.writeText(text); setStatus('Copied the missed notes. Paste into Excel, Teams or an email.'); }
+        catch { setStatus('The clipboard is blocked here.', true); }
+      }
+    });
+    ctx.onFacilityChange(fac => { state.facility = fac; state.loaded = false; state.items = []; render(); if (!view.hidden) refresh(); });
+
+    loadPrefs().catch(() => {});
+
+    return {
+      onShow() { if (!state.loaded && !state.busy) refresh(); },
+    };
+  }
+})();

@@ -43,9 +43,11 @@
         <label class="facility">Facility <select name="facility">
           ${FACILITIES.map(([id, label]) => `<option value="${id}">${label} (${id})</option>`).join("")}
         </select></label>
+        <button type="button" class="gear" data-act="settings" aria-label="Settings" aria-expanded="false" title="Your settings: which tabs to show and your default facility">&#9881;</button>
         <button type="button" class="close" data-act="close" aria-label="Close dashboard">&times;</button>
       </header>
       <div class="update" role="status" hidden></div>
+      <section class="settings" hidden aria-label="Your settings"></section>
       <nav class="apptabs" role="tablist" aria-label="Dashboard sections"></nav>
       <div class="modules"></div>
     </aside>`;
@@ -73,7 +75,7 @@
   const modulesEl = $(".modules");
   const tabs = [];
   const facilityListeners = [];
-  const state = { settingsLoaded: false, activeTab: null };
+  const state = { settingsLoaded: false, activeTab: null, hidden: new Set() };
 
   const isOpen = () => host.style.display !== "none";
 
@@ -109,10 +111,56 @@
     show: () => togglePanel(true),
     hide: () => togglePanel(false),
     toast,
+    user: () => getUser(),
+    prefs: { get: getPref, set: setPref },
   };
 
+  // ------------------------------------------------------------------ //
+  //  Signed-in user and per-user preferences                           //
+  //  Saved in chrome.storage.sync under "user:<WellSky user ID>", so    //
+  //  coworkers sharing a Chrome profile each keep their own.           //
+  // ------------------------------------------------------------------ //
+
+  let userInfo = null;
+  function askUser() {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => { document.removeEventListener("wwp:user", onAnswer); resolve(null); }, 2000);
+      function onAnswer(e) {
+        clearTimeout(timer);
+        document.removeEventListener("wwp:user", onAnswer);
+        try { resolve(JSON.parse(e.detail)); } catch { resolve(null); }
+      }
+      document.addEventListener("wwp:user", onAnswer);
+      document.dispatchEvent(new CustomEvent("wwp:getUser"));
+    });
+  }
+  async function getUser() {
+    if (userInfo?.userId) return userInfo;
+    const u = await askUser();
+    if (u?.userId) userInfo = u;
+    return u || { userId: "", bppid: "", userClass: "" };
+  }
+  const prefKey = () => "user:" + (userInfo?.userId || "default");
+  async function getPrefs() {
+    await getUser();
+    const k = prefKey();
+    return (await chrome.storage.sync.get(k))[k] || {};
+  }
+  async function getPref(name) { return (await getPrefs())[name]; }
+  // One write at a time, so two quick changes don't overwrite each other.
+  let prefChain = Promise.resolve();
+  function setPref(name, value) {
+    prefChain = prefChain.then(async () => {
+      const p = await getPrefs();
+      if (value === undefined) delete p[name]; else p[name] = value;
+      await chrome.storage.sync.set({ [prefKey()]: p });
+    }).catch((e) => console.warn("[WWP] couldn't save setting", e));
+    return prefChain;
+  }
+
   function selectTab(id) {
-    if (!tabs.some((t) => t.id === id)) id = tabs[0]?.id;
+    const shown = tabs.filter((t) => !state.hidden.has(t.id));
+    if (!shown.some((t) => t.id === id)) id = shown[0]?.id ?? tabs[0]?.id;
     state.activeTab = id;
     for (const btn of tabBar.children) btn.setAttribute("aria-selected", btn.dataset.app === id);
     for (const view of modulesEl.children) view.hidden = view.dataset.module !== id;
@@ -129,6 +177,7 @@
     btn.setAttribute("role", "tab");
     btn.dataset.app = id;
     btn.innerHTML = `${esc(label)} <span class="count"></span>`;
+    btn.hidden = state.hidden.has(id);
     tabBar.appendChild(btn);
 
     const view = document.createElement("section");
@@ -146,13 +195,68 @@
     if (el) el.textContent = n ? `(${n})` : "";
   }
 
+  // Per user: facility, hidden tabs and the last tab. Falls back to the older
+  // shared settings for someone who hasn't saved their own yet.
   async function loadSettings() {
     if (state.settingsLoaded) return;
-    const { facility, activeTab } = await chrome.storage.sync.get(["facility", "activeTab"]);
+    const user = await getUser();
+    const shared = await chrome.storage.sync.get(["facility", "activeTab"]);
+    const mine = await getPrefs();
+    const facility = mine.facility ?? shared.facility;
+    const before = facilitySelect.value;
     facilitySelect.value = FACILITIES.some(([id]) => id === facility) ? facility : DEFAULT_FACILITY;
-    state.settingsLoaded = true;
-    if (activeTab) selectTab(activeTab);
+    applyHidden(mine.hiddenTabs || []);
+    // Until WellSky says who's signed in, keep checking on each open.
+    state.settingsLoaded = !!user.userId;
+    selectTab(mine.activeTab ?? shared.activeTab ?? state.activeTab);
+    if (before !== facilitySelect.value) facilityListeners.forEach((fn) => fn(facilitySelect.value));
   }
+
+  function applyHidden(list) {
+    state.hidden = new Set(list);
+    for (const btn of tabBar.children) btn.hidden = state.hidden.has(btn.dataset.app);
+    if (state.hidden.has(state.activeTab)) selectTab(null);
+  }
+
+  const settingsEl = $(".settings");
+  async function toggleSettings(force) {
+    const show = force ?? settingsEl.hidden;
+    $(".gear").setAttribute("aria-expanded", show);
+    if (!show) { settingsEl.hidden = true; return; }
+    const user = await getUser();
+    const mine = await getPrefs();
+    settingsEl.innerHTML = `
+      <h2>Your settings <small>${user.userId ? `signed in as ${esc(user.userId)}` : "WellSky user not found yet; saved for this browser"}
+        ${user.bppid || user.userClass ? ` · discipline ${esc(user.bppid || "?")}${user.userClass ? ` (${esc(user.userClass)})` : ""}` : ""}</small></h2>
+      <fieldset><legend>Tabs to show</legend>
+        ${tabs.map((t) => `<label><input type="checkbox" name="showTab" value="${esc(t.id)}" ${state.hidden.has(t.id) ? "" : "checked"}> ${esc(t.label)}</label>`).join("")}
+      </fieldset>
+      <fieldset><legend>Default facility</legend>
+        <select name="defaultFacility">${FACILITIES.map(([id, label]) => `<option value="${id}" ${id === (mine.facility ?? facilitySelect.value) ? "selected" : ""}>${label} (${id})</option>`).join("")}</select>
+      </fieldset>
+      <p class="settingsnote">Saved in this browser for your WellSky user name, so coworkers who share the computer keep their own.</p>
+      <button type="button" class="primary" data-act="settingsDone">Done</button>`;
+    settingsEl.hidden = false;
+  }
+
+  settingsEl.addEventListener("change", (e) => {
+    if (e.target.name === "showTab") {
+      const hidden = [...settingsEl.querySelectorAll("[name=showTab]")].filter((c) => !c.checked).map((c) => c.value);
+      if (hidden.length === tabs.length) { e.target.checked = true; return; } // keep at least one
+      applyHidden(hidden);
+      setPref("hiddenTabs", hidden);
+    }
+    if (e.target.name === "defaultFacility") {
+      setPref("facility", e.target.value);
+      if (facilitySelect.value !== e.target.value) {
+        facilitySelect.value = e.target.value;
+        facilityListeners.forEach((fn) => fn(facilitySelect.value));
+      }
+    }
+  });
+  settingsEl.addEventListener("click", (e) => {
+    if (e.target.closest("[data-act=settingsDone]")) toggleSettings(false);
+  });
 
   // ------------------------------------------------------------------ //
   //  Updates (same flow as IRF Minutes: compare with GitHub, then ask   //
@@ -206,7 +310,7 @@
   // ------------------------------------------------------------------ //
 
   facilitySelect.addEventListener("change", () => {
-    chrome.storage.sync.set({ facility: facilitySelect.value });
+    setPref("facility", facilitySelect.value);
     facilityListeners.forEach((fn) => fn(facilitySelect.value));
   });
 
@@ -214,7 +318,7 @@
     const btn = e.target.closest("button[data-app]");
     if (!btn) return;
     selectTab(btn.dataset.app);
-    chrome.storage.sync.set({ activeTab: btn.dataset.app });
+    setPref("activeTab", btn.dataset.app);
   });
 
   // Only the header's own buttons; modules handle clicks in their views.
@@ -223,6 +327,7 @@
       const btn = e.target.closest("button[data-act]");
       if (!btn) return;
       if (btn.dataset.act === "close") togglePanel(false);
+      if (btn.dataset.act === "settings") toggleSettings();
       if (btn.dataset.act === "extensions") chrome.runtime.sendMessage({ type: "wwp:openExtensions" });
       if (btn.dataset.act === "update") applyUpdate(btn);
       if (btn.dataset.act === "checknow") checkForUpdate(true);

@@ -70,6 +70,32 @@ picker in the header applies to every tab.
   shows only patients that fit it (and every other one that's on). **Census**
   resets everything, and **D/C** jumps to the discharges. Tests: `node --test modules/census/test/*.test.js`.
 
+- **Caseload**: a tight, sortable list (room and patient) of everyone on your
+  discipline's caseload at the header's facility, plus anyone with an active
+  order who still needs an eval. Your discipline comes from WellSky
+  (`HCS.userData.USERBPPID`) and can be changed: PT and PTA share the PT list,
+  OT and COTA the OT list, SLP the speech list. Pick **LTAC**, **IRF** or
+  **Both** (anything not Inpatient Rehab, geri-psych and AMU included, counts as
+  LTAC). **Today** shows whether a note is in for today and who wrote it;
+  **Visit** shows the assistant visit number since the last PT/OT visit (on
+  the PT list the PT has to make the 12th visit and see the patient every 30
+  days: orange at visit 12 or day 25, red past it; OT only shows the count);
+  **No note** lists work days since the eval (last 7/14/30 days) with no note,
+  skipping weekends and New Year's Day, Good Friday, Memorial Day, July 4,
+  Thanksgiving, Christmas Eve and Christmas Day. Tap ☆ to add a patient to your
+  workload and switch **Show** to **My workload**; **Add shown to workload**
+  plus the **Team** filter make it quick to build a team's list. **+ Note** /
+  **+ Eval** opens the chart's Notes and presses Add (and pre-picks your
+  discipline when WellSky's picker allows), then you choose the form. **Copy
+  missed notes** copies room, patient and missed days. Note form names are
+  editable under **Note forms**, which also shows how many notes each name
+  found. Tests: `node --test modules/caseload/test/*.test.js`.
+
+**Settings** (the gear in the header) are saved per WellSky user name in this
+browser: which tabs to show and your default facility (Shreveport unless you
+pick Bossier). Coworkers who share a computer keep their own. The Caseload
+tab's discipline, LTAC/IRF choice and workload are saved the same way.
+
 Nothing is stored outside the browser. All tabs call WellSky with the session
 you are already signed in with.
 

@@ -11,3 +11,19 @@ document.addEventListener("wwp:getUserId", () => {
   }
   document.dispatchEvent(new CustomEvent("wwp:userId", { detail: userId }));
 });
+
+// The signed-in user for per-user settings and the Caseload tab's discipline:
+// "wwp:getUser" -> "wwp:user" with a JSON string {userId, bppid, userClass}.
+// USERBPPID holds the discipline (PT, PTA, OT, COTA, SLP...).
+document.addEventListener("wwp:getUser", () => {
+  const out = { userId: "", bppid: "", userClass: "" };
+  try {
+    const u = window.HCS?.userData || {};
+    out.userId = String(window.HCS?.userId ?? "").trim();
+    out.bppid = String(u.USERBPPID ?? "").trim();
+    out.userClass = String(u.USERCLASS ?? u.USERCLASSDESC ?? "").trim();
+  } catch {
+    // HCS not there yet.
+  }
+  document.dispatchEvent(new CustomEvent("wwp:user", { detail: JSON.stringify(out) }));
+});
