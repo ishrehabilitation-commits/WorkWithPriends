@@ -106,8 +106,12 @@ picker in the header applies to every tab.
   the start button. **Confident only** or **Confident + inferred** picks which
   values are used. Filled fields are never overwritten unless you press Replace
   on that step, and nothing is saved: review and press Save in WellSky. Mode,
-  values and concerns are saved per user. Packets that are scanned images (no
-  text) can't be read yet. It follows whichever eval is open (the **Eval** toggle
+  values and concerns are saved per user. It reads the LTRAX Pre-Admission
+  Screening or the IRF **Pre-admission Screen** (Netsmart layout). When neither is
+  in the PDF's text and some pages are scanned images, it reads those pages with
+  OCR (Tesseract.js in an offscreen extension page, from `lib/tesseract/`; nothing
+  leaves the computer), a few seconds a page, stopping a few pages after a screen
+  starts (**Stop reading** stops early). Values read by OCR are always inferred. It follows whichever eval is open (the **Eval** toggle
   previews PT or OT). On the OT eval, precautions go to Precautions, the referral
   diagnosis to History of Present Illness and height/weight to Observations;
   interpreter, safety awareness and pain have no OT question and are left out.
@@ -219,7 +223,8 @@ the helper in `updater/` and reloads the extension. To ship an update, bump
   `lib/pdfjs/`), `packet-extractor.js` (packet text to E79 values),
   `evalfill-data.js` (levels, concerns, name check), and in the page
   `pt-eval-filler.js` (finds and sets E79 fields, never saves) and `guide.js`
-  (Document Storage lookup, guided and quick fill).
+  (Document Storage lookup, guided and quick fill); `irf-screen-extractor.js`
+  (IRF Pre-admission Screen); `ocr.html`/`ocr.js` (offscreen OCR).
 - `background.js`: session cookies, the update check, the toolbar button and
   the LTRAX sync.
 - `page-bridge.js`: reads the signed-in WellSky user ID for the minutes tab.

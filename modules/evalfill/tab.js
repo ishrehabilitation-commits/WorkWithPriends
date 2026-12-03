@@ -12,16 +12,20 @@
 (() => {
   const EF = window.WWPEvalFill;
   const PX = window.PacketExtractor;
+  const IRF = window.IRFScreenExtractor;
   const WS = window.WWPWellSky;
 
   // Friendly names for the extractor's item ids.
   const LABELS = {
     lang: 'Preferred language', interp: 'Needs interpreter', hearing: 'Hearing adequate', vision: 'Vision adequate',
-    hv_comment: 'Hearing / vision comment', plof: 'Prior level of function', prior_device: 'Prior devices',
+    hv_comment: 'Hearing / vision comment', plof: 'Prior level: indoor mobility', prior_device: 'Prior devices',
     wheelchair: 'Wheelchair use', eating: 'Eating', oral_hyg: 'Oral hygiene', toilet_hyg: 'Toileting hygiene',
     roll: 'Roll left and right', sit_to_lying: 'Sit to lying', lying_to_sit: 'Lying to sitting on side of bed',
     wb: 'Weight bearing', precautions: 'Precautions', safety: 'Safety awareness', pain: 'Pain',
     pmh_other: 'Past medical history', psh: 'Past surgical history', pt_dx: 'Medical diagnosis (referral)', objective: 'Height / weight / BMI',
+    plof_self: 'Prior level: self-care', plof_cog: 'Prior level: functional cognition', hpi: 'History of present illness',
+    expression: 'Expression of ideas and wants', comprehension: 'Understanding verbal / non-verbal content',
+    walk10: 'Walk 10 feet', walk50: 'Walk 50 feet with two turns', walk150: 'Walk 150 feet',
     sit_to_stand: 'Sit to stand', chair_transfer: 'Chair / bed-to-chair transfer', toilet_transfer: 'Toilet transfer',
   };
   const valueText = it => it.text ?? (it.check ? it.check.join(', ') : (it.radio ?? it.select ?? ''));
@@ -36,16 +40,82 @@
     pdfjs.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL('lib/pdfjs/pdf.worker.min.mjs');
     return pdfjs;
   }
-  async function pdfPages(data) {
+  // Table rules confuse OCR (rows run together). Whiten long dark runs: horizontal ones
+  // over 15% of the page width, vertical ones over 1.2% of its height (one table row).
+  function unline(g, w, h) {
+    const im = g.getImageData(0, 0, w, h), d = im.data;
+    const dark = i => d[i] < 128 && d[i + 1] < 128 && d[i + 2] < 128;
+    const wipe = i => { d[i] = d[i + 1] = d[i + 2] = 255; };
+    const hMin = Math.round(w * 0.15), vMin = Math.round(h * 0.012);
+    for (let y = 0; y < h; y++) {
+      let run = 0;
+      for (let x = 0; x <= w; x++) {
+        if (x < w && dark((y * w + x) * 4)) { run++; continue; }
+        if (run >= hMin) for (let k = x - run; k < x; k++) wipe((y * w + k) * 4);
+        run = 0;
+      }
+    }
+    for (let x = 0; x < w; x++) {
+      let run = 0;
+      for (let y = 0; y <= h; y++) {
+        if (y < h && dark((y * w + x) * 4)) { run++; continue; }
+        if (run >= vMin) for (let k = y - run; k < y; k++) wipe((k * w + x) * 4);
+        run = 0;
+      }
+    }
+    g.putImageData(im, 0, 0);
+  }
+
+  // OCR one rendered page in the extension's offscreen document (background.js -> ocr.html).
+  async function ocrPage(page) {
+    const vp = page.getViewport({ scale: 2 });
+    const c = document.createElement('canvas');
+    c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+    await page.render({ canvasContext: g, viewport: vp }).promise;
+    unline(g, c.width, c.height);
+    const res = await Promise.race([
+      chrome.runtime.sendMessage({ type: 'wwp:ocr', image: c.toDataURL('image/png') }).catch(e => ({ ok: false, error: e.message })),
+      new Promise(r => setTimeout(() => r({ ok: false, error: 'timed out' }), 90000)),
+    ]);
+    c.width = c.height = 0;
+    if (!res?.ok) throw new Error(`OCR failed: ${res?.error || 'no answer'}`);
+    return res.text;
+  }
+  const extractAll = pages => EF.combine([PX.extract(pages), IRF.extract(pages)]);
+
+  // Text layer first (LTRAX screening or IRF Pre-admission Screen). If neither is there and
+  // some pages are scans, OCR those pages in order, stopping a few pages after a screen starts.
+  async function readPdf(data, what, { progress, cancelled }) {
     const lib = await loadPdfjs();
     const doc = await lib.getDocument({ data, isEvalSupported: false }).promise;
-    const pages = [];
-    for (let n = 1; n <= doc.numPages; n++) {
-      const tc = await (await doc.getPage(n)).getTextContent();
-      pages.push(EF.linesFromItems(tc.items));
+    try {
+      const pages = [];
+      for (let n = 1; n <= doc.numPages; n++) pages.push(EF.linesFromItems((await (await doc.getPage(n)).getTextContent()).items));
+      const fromText = extractAll(pages);
+      if (fromText.items.length) return fromText;
+      const scanned = pages.map((t, i) => (EF.isScanned(t) ? i : -1)).filter(i => i >= 0);
+      if (!scanned.length) return { items: [], notes: [`${what}: no LTRAX screening or Pre-admission Screen found.`] };
+      const ocrPages = pages.slice();
+      let start = null, done = 0;
+      for (const [k, i] of scanned.entries()) {
+        if (cancelled()) break;
+        if (start != null && i > start + 7) break;
+        progress(`${what}: reading scanned page ${k + 1} of ${scanned.length} (OCR, on this computer)…`);
+        ocrPages[i] = await ocrPage(await doc.getPage(i + 1));
+        done++;
+        if (start == null && EF.screenStart(ocrPages[i])) start = i;
+      }
+      const fromOcr = extractAll(ocrPages);
+      const note = `${done} scanned page${done === 1 ? '' : 's'} read by OCR${cancelled() ? ' (stopped early)' : ''}.`;
+      if (!fromOcr.items.length) return { items: [], notes: [`${what}: ${note} No screening found in them.`] };
+      const marked = EF.markOcr(fromOcr);
+      marked.notes = [...(marked.notes || []), `${note} OCR values are marked inferred: check each one.`];
+      return marked;
+    } finally {
+      doc.destroy();
     }
-    await doc.destroy();
-    return pages;
   }
 
   WWP.addTab({ id: 'evalfill', label: 'Eval Fill', init });
@@ -65,10 +135,11 @@
       </ol>
       <section class="ef-card" data-s="1">
         <h3>Read the Admit Packet</h3>
-        <p class="ef-hint">With the patient's chart open in WellSky, press <b>Read admit packet</b>: it reads the chart's Admit Packet(s) from Document Storage.
+        <p class="ef-hint">With the patient's chart open in WellSky, press <b>Read admit packet</b>: it reads the chart's Admit Packet(s) from Document Storage (the LTRAX screening or the IRF Pre-admission Screen; scanned pages are read by OCR on this computer, which takes a few seconds a page).
           Then open the <b>PT (E79)</b> or <b>OT (E81)</b> initial eval for step 3 (it switches to Full Form View for you).</p>
         <div class="ef-row">
           <button type="button" class="primary" data-a="read">Read admit packet</button>
+          <button type="button" data-a="stopRead" hidden>Stop reading</button>
           <label class="ef-file">or choose a PDF <input type="file" accept="application/pdf" multiple data-a="file"></label>
         </div>
         <ul class="ef-docs"></ul>
@@ -228,16 +299,18 @@
       setStatus(`${label}: ${x.items.length} value${x.items.length === 1 ? '' : 's'} found. Open the ${EF.FORMS[prefs.form]}, then start.`);
     }
 
-    function extractPages(pages, what) {
-      if (!pages.some(p => p.trim())) return { items: [], notes: [`${what} has no text (a scanned image). It can't be read yet.`] };
-      return PX.extract(pages);
+    const readOpts = () => ({ progress: msg => setStatus(msg), cancelled: () => state.cancel });
+    function setBusy(on) {
+      state.readBusy = on; state.cancel = false;
+      $('[data-a=read]').disabled = on;
+      $('[data-a=stopRead]').hidden = !on;
     }
 
     // The chart's Admit Packets straight from Document Storage (HXHSCAN), opened the way the
     // Document Storage screen does (EncodeJSONObject -> GetDocument). The screen needn't be open.
     async function readFromChart() {
       if (state.readBusy) return;
-      state.readBusy = true;
+      setBusy(true);
       setStatus('Looking for the Admit Packet…');
       try {
         if (!await ensureBridge()) throw new Error('Couldn\'t reach WellSky. Refresh the page (F5) and try again.');
@@ -265,28 +338,31 @@
           if (!r.ok) throw new Error(`Couldn't download ${d.file} (HTTP ${r.status}).`);
           const buf = await r.arrayBuffer();
           if (!/^%PDF/.test(new TextDecoder().decode(buf.slice(0, 5)))) throw new Error(`${d.file} didn't come back as a PDF.`);
-          results.push(extractPages(await pdfPages(buf), d.file));
+          results.push(await readPdf(buf, d.file, readOpts()));
         }
         await useResults(results, state.docs.length > 1 ? `${state.docs.length} packets` : 'Admit Packet');
       } catch (e) {
         setStatus(e.message, true);
       } finally {
-        state.readBusy = false;
+        setBusy(false);
       }
     }
 
     async function readFiles(files) {
-      if (!files.length) return;
+      if (!files.length || state.readBusy) return;
+      setBusy(true);
       setStatus('Reading the PDF…');
       try {
         // The chart name for the patient check, when a chart is open.
         if (await ensureBridge()) { const res = await ask('wwp:ef:docs', 'wwp:ef:docsResult', {}); if (res.ok) state.chart = res.patient; }
         const results = [];
-        for (const f of files) results.push(extractPages(await pdfPages(await f.arrayBuffer()), f.name));
+        for (const f of files) results.push(await readPdf(await f.arrayBuffer(), f.name, readOpts()));
         $('.ef-docs').innerHTML = [...files].map(f => `<li>📄 ${esc(f.name)}</li>`).join('');
         await useResults(results, files.length > 1 ? `${files.length} PDFs` : files[0].name);
       } catch (e) {
         setStatus(`Couldn't read the PDF: ${e.message}`, true);
+      } finally {
+        setBusy(false);
       }
     }
 
@@ -350,6 +426,7 @@
       if (!b || b.tagName === 'INPUT') return;
       const a = b.dataset.a;
       if (a === 'read') readFromChart();
+      if (a === 'stopRead') { state.cancel = true; setStatus('Stopping after this page…'); }
       if (a === 'start') start();
       if (a === 'stop') document.dispatchEvent(new CustomEvent('wwp:ef:stop'));
       if (a === 'clear') { document.dispatchEvent(new CustomEvent('wwp:ef:clear')); $('.ef-result').innerHTML = ''; }

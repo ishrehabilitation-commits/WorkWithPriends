@@ -121,6 +121,36 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   return true;
 });
 
+// Eval Fill OCR: scanned packet pages are read by Tesseract.js in an offscreen
+// document (extension pages may run WebAssembly; WellSky's page can't start our workers).
+// The page image stays in the browser. The document closes after a few idle minutes.
+const OCR_URL = "modules/evalfill/ocr.html";
+let ocrIdle = null, ocrOpening = null;
+async function ensureOcrDocument() {
+  if (await chrome.offscreen.hasDocument?.()) return;
+  ocrOpening ??= chrome.offscreen
+    .createDocument({ url: OCR_URL, reasons: ["WORKERS"], justification: "Read text from scanned admit packet pages (OCR) on this computer." })
+    .finally(() => { ocrOpening = null; });
+  await ocrOpening;
+}
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg?.type !== "wwp:ocr" || sender.id !== chrome.runtime.id || !sender.tab?.id) return;
+  if (!/^https:\/\/[^/]+\.specialtycare\.wellsky\.com\//.test(sender.url ?? "")) return;
+  (async () => {
+    clearTimeout(ocrIdle);
+    try {
+      await ensureOcrDocument();
+      const res = await chrome.runtime.sendMessage({ target: "wwp-ocr", type: "ocr", image: msg.image });
+      sendResponse(res ?? { ok: false, error: "OCR didn't answer." });
+    } catch (e) {
+      sendResponse({ ok: false, error: e.message });
+    } finally {
+      ocrIdle = setTimeout(() => chrome.offscreen.closeDocument().catch(() => {}), 3 * 60 * 1000);
+    }
+  })();
+  return true;
+});
+
 // Toolbar button. If the dashboard doesn't answer (the page was open before an
 // update or reload, or is still loading), load it into the page and try again.
 // When it still can't open, the button shows a red "!" and its tooltip says why.

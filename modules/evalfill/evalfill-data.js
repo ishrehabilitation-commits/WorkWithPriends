@@ -100,14 +100,35 @@
   function forForm(extract, form) {
     if (!extract || form !== 'E81') return extract;
     const notes = [], items = [];
+    const hasHpi = (extract.items || []).some(it => it.q === 7499);
     for (const it of extract.items || []) {
       if (OT_NONE[it.q]) { notes.push(`${OT_NONE[it.q]} isn't on the OT eval; left out.`); continue; }
+      if (it.q === 7824 && hasHpi) continue;     // the HPI already holds the story; dx goes in front of it below
       items.push(OT_MOVE[it.q] ? { ...it, ...OT_MOVE[it.q] } : it);
     }
+    const dx = hasHpi && (extract.items || []).find(it => it.q === 7824);
+    if (dx) { const h = items.findIndex(it => it.q === 7499); items[h] = { ...items[h], text: dx.text + ' ' + items[h].text, status: 'review' }; }
     return { ...extract, template: 'E81', items, notes: [...(extract.notes || []), ...notes] };
   }
 
-  const api = { FORMS, forForm, linesFromItems, level, isConcern, included, summarize, nameMatches, mergeExtracts,
+  // ---------- several screen layouts, and OCR ----------
+  // Run every extractor's result through here: the ones that found nothing only add noise.
+  function combine(results) {
+    const found = (results || []).filter(r => r && r.items && r.items.length);
+    if (!found.length) return { template: 'E79', patient: {}, items: [], notes: [] };
+    return mergeExtracts(found);
+  }
+  // Values read from scanned pages by OCR: always inferred, with a note to check them.
+  const OCR_NOTE = 'Read by OCR from a scanned page; check it against the packet.';
+  function markOcr(extract) {
+    return { ...extract, ocr: true, items: (extract.items || []).map(it => ({ ...it, status: 'review', note: it.note ? it.note + ' ' + OCR_NOTE : OCR_NOTE })) };
+  }
+  // Pages with (almost) no text layer are scanned images.
+  const isScanned = text => String(text || '').replace(/\s/g, '').length < 30;
+  // Has this text started a screen (so OCR can stop a few pages after it)?
+  const screenStart = text => /Pre-?Admission Screen/i.test(text) && /PATIENT INFORMATION/i.test(text);
+
+  const api = { FORMS, forForm, combine, markOcr, OCR_NOTE, isScanned, screenStart, linesFromItems, level, isConcern, included, summarize, nameMatches, mergeExtracts,
     docKey, buildScanBody, buildAuditBody, admitPackets, buildEncodeBody };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WWPEvalFill = api;
