@@ -4,8 +4,9 @@
  *    Finds the active patient chart and its Document Storage rows of Type
  *    "Admit Packet", and builds each one's getDocument.jsp link.
  * 2. wwp:ef:start {values, mode, include, concerns} -> wwp:ef:status / wwp:ef:done
- *    Runs on the open "Physical Therapy Initial Evaluation LTCH [E79]" (Full Form
- *    View) through PTEvalFiller (pt-eval-filler.js):
+ *    Runs on the open "Physical Therapy Initial Evaluation LTCH [E79]" or "Occupational
+ *    Therapy Initial Evaluation LTCH [E81]" (pressing Full Form View if needed) through
+ *    PTEvalFiller (pt-eval-filler.js). wwp:ef:form {id} -> wwp:ef:formResult {id, form}.
  *      guided: a callout walks down the form one field at a time (Accept / Skip /
  *              Back / Exit; Enter, Right, Left, Esc)
  *      quick:  fills every included empty field at once
@@ -220,8 +221,8 @@
   // form isn't in Full Form View, then wait for every category to render.
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const shown = el => !!(el && el.offsetParent !== null && el.getClientRects().length);
-  async function ensureFullForm(expectPatient) {
-    const g = PTEvalFiller.guards(expectPatient);
+  async function ensureFullForm(expectPatient, form) {
+    const g = PTEvalFiller.guards(expectPatient, form);
     if (g.ok || !g.problems.some(p => /Full Form View/i.test(p))) return;
     const tools = [...document.querySelectorAll('[data-qtip="Full Form View"]')].filter(shown);
     const tool = tools.find(t => !t.classList.contains('x-tool-pressed')) || tools[0];
@@ -230,20 +231,21 @@
     for (const type of ['mousedown', 'mouseup', 'click']) tool.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }));
     for (let i = 0; i < 40; i++) {           // up to ~10 s for the categories to render
       await sleep(250);
-      if (PTEvalFiller.guards(expectPatient).ok) { status(''); return; }
+      if (PTEvalFiller.guards(expectPatient, form).ok) { status(''); return; }
     }
     throw new Error('Pressed Full Form View, but the form didn\'t finish loading. Wait a moment and try again.');
   }
 
   document.addEventListener('wwp:ef:start', async e => {
-    const { values, mode, include, concerns } = read(e);
+    const { values, mode, include, concerns, form } = read(e);
     try {
       if (!window.PTEvalFiller) throw new Error('The eval filler isn\'t loaded. Refresh WellSky (F5).');
       if (session) finish('restart');
       PTEvalFiller.clear();
       const chart = activeChart();
-      await ensureFullForm(chart ? chart.name : '');
-      const p = PTEvalFiller.plan(values, { expectPatient: chart ? chart.name : '' });
+      if (!form) throw new Error('Open the PT (E79) or OT (E81) initial eval first.');
+      await ensureFullForm(chart ? chart.name : '', form);
+      const p = PTEvalFiller.plan(values, { expectPatient: chart ? chart.name : '', form });
       if (!p.acts) throw new Error(p.guards.problems.join('; '));
       const unresolved = p.acts.filter(a => a.status === 'unresolved');
       unresolved.forEach(a => PTEvalFiller.mark(a));
@@ -252,11 +254,16 @@
         .filter(a => include === 'both' || !a.review)
         .sort(domOrder);
       if (!steps.length) throw new Error('Nothing to fill: every included value is already in the form (filled earlier, or typed in)' + (unresolved.length ? ` (${unresolved.length} couldn't be matched to a field)` : '') + '.');
-      send('wwp:ef:started', { mode, steps: steps.length, unresolved: unresolved.map(a => `${a.id} (${a.why})`) });
+      send('wwp:ef:started', { form, mode, steps: steps.length, unresolved: unresolved.map(a => `${a.id} (${a.why})`) });
       if (mode === 'quick') quickFill(steps); else startGuided(steps, { concerns });
     } catch (err) {
       send('wwp:ef:done', { error: err.message });
     }
+  });
+  // Which eval is open: 'E79', 'E81' or null.
+  document.addEventListener('wwp:ef:form', e => {
+    const { id } = read(e);
+    send('wwp:ef:formResult', { id, ok: true, form: window.PTEvalFiller ? PTEvalFiller.detect() : null });
   });
   document.addEventListener('wwp:ef:stop', () => finish('stopped'));
   document.addEventListener('wwp:ef:clear', () => { window.PTEvalFiller && PTEvalFiller.clear(); });
