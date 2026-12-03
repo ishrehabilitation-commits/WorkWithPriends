@@ -2,7 +2,7 @@
  * WorkWithPriends – Eval fill tab (extension world).
  * Reads the patient's Admit Packet PDF(s) from Document Storage, pulls the
  * values packet-extractor.js knows (LTRAX Pre-Admission Screening + referral
- * narrative) and fills the open PT eval (E79) through guide.js (MAIN world):
+ * narrative) and fills the open PT (E79) or OT (E81) initial eval through guide.js (MAIN world):
  *   Guided:     a callout walks down the form, Accept / Skip at each field.
  *   Quick fill: everything included goes in at once, after you press the button.
  * Documented values are green, inferred ones yellow, and concerns (contradictory
@@ -21,7 +21,8 @@
     wheelchair: 'Wheelchair use', eating: 'Eating', oral_hyg: 'Oral hygiene', toilet_hyg: 'Toileting hygiene',
     roll: 'Roll left and right', sit_to_lying: 'Sit to lying', lying_to_sit: 'Lying to sitting on side of bed',
     wb: 'Weight bearing', precautions: 'Precautions', safety: 'Safety awareness', pain: 'Pain',
-    pmh_other: 'Past medical history', psh: 'Past surgical history', pt_dx: 'PT / medical diagnosis', objective: 'Height / weight / BMI',
+    pmh_other: 'Past medical history', psh: 'Past surgical history', pt_dx: 'Medical diagnosis (referral)', objective: 'Height / weight / BMI',
+    sit_to_stand: 'Sit to stand', chair_transfer: 'Chair / bed-to-chair transfer', toilet_transfer: 'Toilet transfer',
   };
   const valueText = it => it.text ?? (it.check ? it.check.join(', ') : (it.radio ?? it.select ?? ''));
 
@@ -51,9 +52,9 @@
 
   function init(view, ctx) {
     const { esc } = ctx;
-    const DEFAULTS = { mode: 'guided', include: 'documented', concerns: true };
+    const DEFAULTS = { mode: 'guided', include: 'documented', concerns: true, form: 'E79' };
     const prefs = { ...DEFAULTS };
-    const state = { chart: null, docs: [], extract: null, nameOk: false, running: false, readBusy: false };
+    const state = { chart: null, docs: [], raw: null, extract: null, nameOk: false, running: false, readBusy: false };
 
     view.classList.add('evalfill');
     view.innerHTML = `
@@ -65,7 +66,7 @@
       <section class="ef-card" data-s="1">
         <h3>Read the Admit Packet</h3>
         <p class="ef-hint">With the patient's chart open in WellSky, press <b>Read admit packet</b>: it reads the chart's Admit Packet(s) from Document Storage.
-          Then open the <b>PT Initial Evaluation (E79)</b> for step 3 (it switches to Full Form View for you).</p>
+          Then open the <b>PT (E79)</b> or <b>OT (E81)</b> initial eval for step 3 (it switches to Full Form View for you).</p>
         <div class="ef-row">
           <button type="button" class="primary" data-a="read">Read admit packet</button>
           <label class="ef-file">or choose a PDF <input type="file" accept="application/pdf" multiple data-a="file"></label>
@@ -84,6 +85,10 @@
       </section>
       <section class="ef-card" data-s="3" hidden>
         <h3>Fill the eval</h3>
+        <div class="ef-opt"><span>Eval</span>
+          <div class="ef-seg" data-p="form"><button type="button" data-v="E79">PT (E79)</button><button type="button" data-v="E81">OT (E81)</button></div>
+          <span class="ef-muted ef-formhint"></span>
+        </div>
         <div class="ef-opt"><span>Mode</span>
           <div class="ef-seg" data-p="mode"><button type="button" data-v="guided">Guided steps</button><button type="button" data-v="quick">Quick fill</button></div>
         </div>
@@ -195,9 +200,22 @@
     }
 
     // ---------- step 1: read ----------
+    // PT or OT: follows whichever eval is open; the Eval toggle previews the other.
+    function applyForm() {
+      state.extract = EF.forForm(state.raw, prefs.form);
+    }
+    async function detectForm() {
+      if (!await ping()) return null;
+      const r = await ask('wwp:ef:form', 'wwp:ef:formResult', {}, 2000);
+      return r.ok ? r.form : null;
+    }
     async function useResults(results, label) {
-      const x = EF.mergeExtracts(results);
-      state.extract = x;
+      state.raw = EF.mergeExtracts(results);
+      const open = await detectForm();
+      if (open) prefs.form = open;
+      applyForm();
+      $('.ef-formhint').textContent = open ? 'open now' : '';
+      const x = state.extract;
       if (!x.items.length) {
         setStatus(`${label}: no values found. ${(x.notes || []).join(' ')}`, true);
         stepTo(1);
@@ -207,7 +225,7 @@
       $('.ef-details').open = !state.nameOk;
       stepTo(3);
       renderOptions();
-      setStatus(`${label}: ${x.items.length} value${x.items.length === 1 ? '' : 's'} found. Open the PT eval, then start.`);
+      setStatus(`${label}: ${x.items.length} value${x.items.length === 1 ? '' : 's'} found. Open the ${EF.FORMS[prefs.form]}, then start.`);
     }
 
     function extractPages(pages, what) {
@@ -307,14 +325,27 @@
       $('.ef-result').innerHTML = '';
       $('[data-a=stop]').hidden = prefs.mode !== 'guided';
       if (prefs.mode === 'guided') ctx.hide();
+      const open = await detectForm();
+      if (!open) {
+        state.running = false; ctx.show(); renderOptions();
+        setStatus('Open the PT (E79) or OT (E81) initial eval in the patient\'s chart, then start.', true);
+        return;
+      }
+      if (open !== prefs.form) { prefs.form = open; save(); applyForm(); renderOptions(); }
+      $('.ef-formhint').textContent = 'open now';
       const values = { items: state.extract.items.filter(it => EF.included(it, prefs.include)) };
-      document.dispatchEvent(new CustomEvent('wwp:ef:start', { detail: JSON.stringify({ values, mode: prefs.mode, include: prefs.include, concerns: prefs.concerns }) }));
+      document.dispatchEvent(new CustomEvent('wwp:ef:start', { detail: JSON.stringify({ values, form: open, mode: prefs.mode, include: prefs.include, concerns: prefs.concerns }) }));
     }
 
     // ---------- events ----------
     view.addEventListener('click', e => {
       const seg = e.target.closest('.ef-seg button');
-      if (seg) { prefs[seg.parentElement.dataset.p] = seg.dataset.v; save(); renderOptions(); return; }
+      if (seg) {
+        const p = seg.parentElement.dataset.p;
+        prefs[p] = seg.dataset.v; save();
+        if (p === 'form') { applyForm(); $('.ef-formhint').textContent = ''; }
+        renderOptions(); return;
+      }
       const b = e.target.closest('[data-a]');
       if (!b || b.tagName === 'INPUT') return;
       const a = b.dataset.a;

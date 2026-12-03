@@ -2,7 +2,10 @@
    Input: array of page strings, one "label value" per line (pdf.js text grouped by y-position,
    or `pdftotext -raw`). Output: {template, patient:{name,dob}, items:[...], notes:[...]}.
    Rule: only LTRAX Pre-Admission Screening + referral narrative are read; anything ambiguous is
-   status:'review'. No inference beyond what the text says. */
+   status:'review'. No inference beyond what the text says.
+   WorkWithPriends additions: prior devices answered Yes, current wheelchair use, and the
+   sit-to-stand / chair / toilet transfer scores. Item q numbers are the PT eval's (E79);
+   evalfill-data.js forForm() maps them for the OT eval (E81). */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
   else root.PacketExtractor = factory();
@@ -59,7 +62,14 @@
     if (plof) add({ id: 'plof', q: 7292, select: PLOF[+plof[1]], status: 'review', note: 'Packet PLOF; verify with family/facility.' });
     if (yn(txt, 'None of the above') === 'Yes' && yn(txt, 'Manual wheelchair') === 'No')
       add({ id: 'prior_device', q: 7497, check: ['None'], status: 'review', note: 'Packet lists no prior devices.' });
-    if (yn(txt, 'Manual wheelchair') === 'No' && yn(txt, 'Motorized wheelchair and/or scooter') === 'No')
+    else {                               // WorkWithPriends: devices the packet answers Yes to
+      var devs = ['Manual wheelchair', 'Motorized wheelchair and/or scooter', 'Mechanical lift', 'Walker', 'Orthotics/Prosthetics', 'Cane']
+        .filter(function (d) { return yn(txt, d.replace(/[/()]/g, '\\$&')) === 'Yes'; });
+      if (devs.length) add({ id: 'prior_device', q: 7497, check: devs, status: 'review', note: 'Prior devices per packet; verify with family/facility.' });
+    }
+    var wcNow = yn(txt, 'Does the patient use a wheelchair or scooter\\?');
+    if (wcNow) add({ id: 'wheelchair', q: 7753, select: wcNow, status: 'review', note: 'Packet answer to "uses a wheelchair or scooter"; confirm current use.' });
+    else if (yn(txt, 'Manual wheelchair') === 'No' && yn(txt, 'Motorized wheelchair and/or scooter') === 'No')
       add({ id: 'wheelchair', q: 7753, select: 'No', status: 'review', note: 'Prior wheelchair use "No" in packet; current w/c use not documented.' });
 
     // --- current function (GG 1-6) ---
@@ -72,7 +82,11 @@
       ['toilet_hyg', 7756, gg(txt, 'Toileting hygiene'), false],
       ['roll', 7734, gg(txt, 'Roll left and right'), true],
       ['sit_to_lying', 7735, gg(txt, 'Sit to lying'), true],
-      ['lying_to_sit', 7736, gg(txt, 'Lying to sitting on side of bed'), true]
+      ['lying_to_sit', 7736, gg(txt, 'Lying to sitting on side of bed'), true],
+      // WorkWithPriends: transfers the packet also scores
+      ['sit_to_stand', 7737, gg(txt, 'Sit to stand'), true],
+      ['chair_transfer', 7738, gg(txt, 'Chair/bed-to-chair transfer'), true],
+      ['toilet_transfer', 7761, gg(txt, 'Toilet transfer'), true]
     ];
     fn.forEach(function (f) {
       if (f[2] == null) return;
