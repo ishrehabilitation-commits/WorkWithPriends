@@ -313,7 +313,7 @@ td.tot { font-weight: 600; border-left: 1px solid var(--line); }
 
 /* Caseload tab (modules/caseload/tab.js) */
 .caseload .cl-tools { padding-top: 0; align-items: center; }
-.caseload .cl-tools button, .caseload .cl-forms button { padding: 3px 9px; border: 1px solid #b9c6d3; border-radius: 3px; background: #fff; font-size: 12px; }
+.caseload .cl-tools button { padding: 3px 9px; border: 1px solid #b9c6d3; border-radius: 3px; background: #fff; font-size: 12px; }
 .caseload .cl-tools select { padding: 1px 4px; }
 .caseload .cl-who { margin-left: auto; font-size: 11px; color: var(--muted); }
 .caseload input[name="search"] { width: 11em; }
@@ -355,10 +355,7 @@ td.tot { font-weight: 600; border-left: 1px solid var(--line); }
 .caseload .cl-day { display: inline-block; margin: 0 3px 2px 0; padding: 0 4px; border-radius: 3px; background: var(--flag); color: var(--short); font-size: 11px; }
 .caseload .cl-more { margin-right: 3px; font-size: 11px; color: var(--short); font-weight: 600; }
 .caseload .cl-act { white-space: nowrap; text-align: right; }
-.caseload .cl-act button { padding: 1px 7px; border: 1px solid var(--chrome); border-radius: 3px; background: #fff; color: var(--chrome); font-size: 11px; }
+.caseload .cl-act button { margin-left: 3px; padding: 1px 7px; border: 1px solid var(--chrome); border-radius: 3px; background: #fff; color: var(--chrome); font-size: 11px; }
 .caseload .cl-act button:hover { background: var(--chrome); color: #fff; }
 .caseload .cl-act .cl-link { border-color: transparent; text-decoration: underline; }
-.caseload .cl-forms { margin-top: 14px; font-size: 12px; color: var(--muted); }
-.caseload .cl-forms summary { cursor: pointer; color: var(--chrome); }
-.caseload .cl-forms textarea { width: 100%; font: 12px Consolas, monospace; }
 .caseload .cl-legend { font-size: 11px; color: var(--muted); max-width: 80ch; }
