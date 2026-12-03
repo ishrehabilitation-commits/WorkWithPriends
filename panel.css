@@ -361,7 +361,9 @@ td.tot { font-weight: 600; border-left: 1px solid var(--line); }
 .caseload .cl-legend { font-size: 11px; color: var(--muted); max-width: 80ch; }
 
 /* Eval Fill tab (modules/evalfill/tab.js) */
-.evalfill { padding-bottom: 8px; }
+.evalfill { padding-bottom: 8px; overflow-y: auto; }   /* the tab scrolls as a whole */
+.evalfill > * { flex-shrink: 0; }
+.evalfill .ef-steps { position: sticky; top: 0; z-index: 1; background: #fff; }
 .evalfill .ef-steps { display: flex; gap: 4px; list-style: none; margin: 0; padding: 10px 14px 4px; }
 .evalfill .ef-steps li { flex: 1; display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 14px;
   font-size: 12px; color: var(--muted); background: #eef2f6; }
