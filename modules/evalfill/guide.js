@@ -68,7 +68,7 @@
       const token = HCS.sessionToken || '';
       send('wwp:ef:docsResult', {
         id, ok: true, fields,
-        patient: { name: chart.name, account: chart.account, lv6: chart.lv6 },
+        patient: { name: chart.name, account: chart.account, lv6: chart.lv6, mrn: chart.mrn },
         docs: docs.map(d => ({ ...d, url: d.file ? docUrl(d, token) : '' })),
       });
     } catch (err) {

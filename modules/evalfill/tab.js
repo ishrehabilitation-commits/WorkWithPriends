@@ -12,6 +12,7 @@
 (() => {
   const EF = window.WWPEvalFill;
   const PX = window.PacketExtractor;
+  const WS = window.WWPWellSky;
 
   // Friendly names for the extractor's item ids.
   const LABELS = {
@@ -63,7 +64,7 @@
       </ol>
       <section class="ef-card" data-s="1">
         <h3>Read the Admit Packet</h3>
-        <p class="ef-hint">In WellSky, open the patient's chart and its <b>Document Storage</b> so the <b>Admit Packet</b> row(s) show.
+        <p class="ef-hint">With the patient's chart open in WellSky, press <b>Read admit packet</b>: it reads the chart's Admit Packet(s) from Document Storage.
           Then open the <b>PT Initial Evaluation (E79)</b> in <b>Full Form View</b> for step 3.</p>
         <div class="ef-row">
           <button type="button" class="primary" data-a="read">Read admit packet</button>
@@ -209,6 +210,8 @@
       return PX.extract(pages);
     }
 
+    // The chart's Admit Packets straight from Document Storage (HXHSCAN), opened the way the
+    // Document Storage screen does (EncodeJSONObject -> GetDocument). The screen needn't be open.
     async function readFromChart() {
       if (state.readBusy) return;
       state.readBusy = true;
@@ -217,17 +220,25 @@
         if (!await ensureBridge()) throw new Error('Couldn\'t reach WellSky. Refresh the page (F5) and try again.');
         const res = await ask('wwp:ef:docs', 'wwp:ef:docsResult', {});
         if (!res.ok) throw new Error(res.error);
-        state.chart = res.patient;
-        state.docs = res.docs.filter(d => d.url);
-        $('.ef-docs').innerHTML = res.docs.map(d => `<li>📄 ${esc(d.desc)}${d.date ? ' · ' + esc(d.date) : ''} <span class="ef-muted">${esc(d.file || 'no file name')}</span></li>`).join('');
-        if (!state.docs.length) {
-          throw new Error(res.docs.length ? 'Found the Admit Packet row but not its file name. Use "choose a PDF" for now.'
-            : `No Admit Packet found in ${res.patient.name || 'this chart'}. Open Document Storage first${res.fields?.length ? '' : ''}, or choose the PDF.`);
-        }
+        const p = state.chart = res.patient;
+        if (!/^\d+$/.test(p.mrn || '')) throw new Error('Couldn\'t read this chart\'s MRN. Use "choose a PDF" for now.');
+        const { token } = await WS.getSession();
+        const userId = await WS.getUserId();
+        const ids = { userId, token, lv6: p.lv6, account: p.account, mrn: p.mrn };
+        WS.json('/Interactant/get/HMHAUDLOG', EF.buildAuditBody(ids)).catch(() => null);
+        const scan = await WS.json('/Interactant/get/HXHSCAN', EF.buildScanBody(ids));
+        if (!scan.ok) throw new Error(`Document Storage didn't answer (HTTP ${scan.status}).`);
+        state.docs = EF.admitPackets(scan.text);
+        $('.ef-docs').innerHTML = state.docs.map(d => `<li>📄 ${esc(d.desc)}${d.date ? ' · ' + esc(d.date.replace(/^(\d{4})(\d\d)(\d\d)$/, '$2/$3/$1')) : ''} <span class="ef-muted">${esc(d.file)}</span></li>`).join('');
+        if (!state.docs.length) throw new Error(`No Admit Packet in Document Storage for ${p.name || 'this chart'}. You can choose the PDF instead.`);
         const results = [];
         for (const [i, d] of state.docs.entries()) {
           setStatus(`Reading packet ${i + 1} of ${state.docs.length}…`);
-          const r = await fetch(new URL(d.url, location.href), { credentials: 'include' });
+          const enc = await WS.post('/Interactant/api/EncodeJSONObject', 'application/json', EF.buildEncodeBody(token, d.file));
+          let docToken = '';
+          try { docToken = JSON.parse(enc.text).token || ''; } catch { /* below */ }
+          if (!enc.ok || !docToken) throw new Error(`WellSky wouldn't open ${d.file} (HTTP ${enc.status}).`);
+          const r = await fetch(`${location.origin}/Interactant/api/GetDocument?token=${encodeURIComponent(docToken)}`, { credentials: 'include' });
           if (!r.ok) throw new Error(`Couldn't download ${d.file} (HTTP ${r.status}).`);
           const buf = await r.arrayBuffer();
           if (!/^%PDF/.test(new TextDecoder().decode(buf.slice(0, 5)))) throw new Error(`${d.file} didn't come back as a PDF.`);

@@ -80,3 +80,22 @@ test('extractor: no LTRAX screening means nothing extracted', () => {
   assert.equal(x.items.length, 0);
   assert.match(x.notes[0], /No LTRAX/);
 });
+
+test('Document Storage: scan body key and Admit Packet filter (made-up records)', () => {
+  assert.equal(EF.docKey(123), ' '.repeat(25) + '000000000000123');
+  const body = JSON.parse(EF.buildScanBody({ userId: 'TESTER', token: '@x', lv6: '204', account: '204000001', mrn: '123' }));
+  assert.equal(body.name, 'HXHSCAN');
+  assert.equal(body.data.REQMEDREC, 123);
+  assert.equal(body.data.DOCGENKEY.length, 40);
+  const docs = EF.admitPackets(JSON.stringify({
+    DOCCOUNT: '4',
+    DOCINFO1: { DOCTYPEDESC: 'Admit Packet', DOCFILE: '000000000001.pdf', DOCDESC: 'ADMIT PACK', DOCDATE: '20261101', DOCTIME: '090000', DOCDELETEDATE: '0' },
+    DOCINFO2: [{ DOCTYPEDESC: 'Admit Packet', DOCFILE: '000000000002.pdf', DOCDATE: '20261201', DOCTIME: '100000', DOCDELETEDATE: '0' },
+      { DOCTYPEDESC: 'Face Sheet', DOCFILE: '000000000003.pdf', DOCDATE: '20261202', DOCDELETEDATE: '0' }],
+    DOCINFO3: { DOCTYPEDESC: 'Admit Packet', DOCFILE: '000000000004.pdf', DOCDATE: '20261203', DOCDELETEDATE: '20261203' },
+    RTRNCD: '',
+  }));
+  assert.deepEqual(docs.map(d => d.file), ['000000000002.pdf', '000000000001.pdf']);
+  assert.deepEqual(EF.admitPackets('not json'), []);
+  assert.deepEqual(JSON.parse(EF.buildEncodeBody('@x', 'a.pdf')), { sessionToken: '@x', option: 'View', filename: 'a.pdf' });
+});
