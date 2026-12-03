@@ -252,14 +252,35 @@
     document.addEventListener('wwp:cl:status', e => {
       try { const { msg, err } = JSON.parse(e.detail); if (opening && msg) { setStatus(msg, err); ctx.toast(msg, err); } } catch { /* not ours */ }
     });
+    // Is bridge.js answering in the page? A WellSky page that was open before an update
+    // doesn't have it, so ask the background to add it.
+    const ping = (ms = 500) => new Promise(resolve => {
+      const on = () => { clearTimeout(t); document.removeEventListener('wwp:cl:pong', on); resolve(true); };
+      const t = setTimeout(() => { document.removeEventListener('wwp:cl:pong', on); resolve(false); }, ms);
+      document.addEventListener('wwp:cl:pong', on);
+      document.dispatchEvent(new CustomEvent('wwp:cl:ping'));
+    });
+    async function ensureBridge() {
+      if (await ping()) return true;
+      await chrome.runtime.sendMessage({ type: 'wwp:injectCaseloadBridge' }).catch(() => null);
+      return ping(1000);
+    }
+
     // mode: 'open' (Notes only), 'add' (new note or eval), 'copy' (copy the last daily note)
-    function openChart(acct, mode) {
+    async function openChart(acct, mode) {
       if (opening) return;
       const i = state.items.find(x => x.acct === acct);
       if (!i) return;
       opening = true;
+      if (!await ensureBridge()) {
+        opening = false;
+        setStatus("WellSky isn't answering the extension. Refresh the WellSky page (F5) and try again.", true);
+        return;
+      }
+      setStatus(`${i.name}: opening…`);
       const done = new Promise(resolve => {
-        const on = e => { document.removeEventListener('wwp:cl:opened', on); try { resolve(JSON.parse(e.detail)); } catch { resolve({ ok: false, error: 'No answer from WellSky.' }); } };
+        const t = setTimeout(() => { document.removeEventListener('wwp:cl:opened', on); resolve({ ok: false, error: 'WellSky took too long to open the chart. Try again.' }); }, 60000);
+        const on = e => { clearTimeout(t); document.removeEventListener('wwp:cl:opened', on); try { resolve(JSON.parse(e.detail)); } catch { resolve({ ok: false, error: 'No answer from WellSky.' }); } };
         document.addEventListener('wwp:cl:opened', on);
       });
       ctx.hide();
@@ -270,7 +291,7 @@
       }) }));
       done.then(res => {
         opening = false;
-        if (!res.ok) { setStatus(res.error, true); ctx.toast(res.error, true); return; }
+        if (!res.ok) { setStatus(res.error, true); ctx.toast(res.error, true); ctx.show(); return; }
         const msg = res.error || `${i.name}: ${res.message || 'Notes are open.'}`;
         setStatus(msg); ctx.toast(msg, !!res.error);
       });

@@ -13,6 +13,9 @@
  * notes to exist (a new patient has none).
  */
 (() => {
+  // Loaded once per page; the dashboard may inject it again after an update.
+  if (window.__wwpCaseloadBridge) return;
+  window.__wwpCaseloadBridge = true;
   const send = (type, detail) => document.dispatchEvent(new CustomEvent(type, { detail: JSON.stringify(detail) }));
   const read = e => { try { return JSON.parse(e.detail); } catch (err) { return {}; } };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -132,6 +135,8 @@
     }
     return out;
   }
+
+  document.addEventListener('wwp:cl:ping', () => send('wwp:cl:pong', { ok: true }));
 
   document.addEventListener('wwp:cl:open', async e => {
     const { lv6, account, mode, disc, formCode, copySeq } = read(e);

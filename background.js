@@ -98,6 +98,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   return true; // keep the channel open for the async response
 });
 
+// The Caseload tab's page helper, for a WellSky page that was open before an update
+// (content scripts for the page's own world only load with the page). It guards against loading twice.
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg?.type !== "wwp:injectCaseloadBridge" || sender.id !== chrome.runtime.id || !sender.tab?.id) return;
+  if (!/^https:\/\/[^/]+\.specialtycare\.wellsky\.com\//.test(sender.url ?? "")) return;
+  chrome.scripting
+    .executeScript({ target: { tabId: sender.tab.id, frameIds: [sender.frameId ?? 0] }, files: ["modules/caseload/bridge.js"], world: "MAIN" })
+    .then(() => sendResponse({ ok: true }))
+    .catch((e) => sendResponse({ ok: false, error: e.message }));
+  return true;
+});
+
 // Toolbar button. If the dashboard doesn't answer (the page was open before an
 // update or reload, or is still loading), load it into the page and try again.
 // When it still can't open, the button shows a red "!" and its tooltip says why.
