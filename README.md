@@ -76,20 +76,23 @@ picker in the header applies to every tab.
   (`HCS.userData.USERBPPID`) and can be changed: PT and PTA share the PT list,
   OT and COTA the OT list, SLP the speech list. Pick **LTAC**, **IRF** or
   **Both** (anything not Inpatient Rehab, geri-psych and AMU included, counts as
-  LTAC). **Today** shows whether a note is in for today and who wrote it;
-  **Visit** shows the assistant visit number since the last PT/OT visit (on
-  the PT list the PT has to make the 12th visit and see the patient every 30
-  days: orange at visit 12 or day 25, red past it; OT only shows the count);
-  **No note** lists work days since the eval (last 7/14/30 days) with no note,
-  skipping weekends and New Year's Day, Good Friday, Memorial Day, July 4,
-  Thanksgiving, Christmas Eve and Christmas Day. Tap ☆ to add a patient to your
-  workload and switch **Show** to **My workload**; **Add shown to workload**
-  plus the **Team** filter make it quick to build a team's list. **+ Note** /
-  **+ Eval** opens the chart's Notes and presses Add (and pre-picks your
-  discipline when WellSky's picker allows), then you choose the form. **Copy
-  missed notes** copies room, patient and missed days. Note form names are
-  editable under **Note forms**, which also shows how many notes each name
-  found. Tests: `node --test modules/caseload/test/*.test.js`.
+  LTAC). **Today** shows whether a note is in for today and who wrote it (with their
+  note discipline, like PTA); **Visit** shows the assistant visit number since
+  the last PT/OT visit (on the PT list the PT has to make the 12th visit and
+  see the patient every 30 days: orange at visit 12 or day 25, red past it; OT
+  only shows the count); **No note** lists work days since the eval (last
+  7/14/30 days) with no note, skipping weekends and New Year's Day, Good
+  Friday, Memorial Day, July 4, Thanksgiving, Christmas Eve and Christmas Day.
+  Notes come from each patient's Notes list (HOHNOTE, last 45 days), so the
+  note date and discipline are the ones WellSky shows. Tap ☆ to add a patient
+  to your workload and switch **Show** to **My workload**; **Add shown to
+  workload** plus the **Team** filter make it quick to build a team's list.
+  **+ Note** / **+ Eval** opens the chart's Notes, presses Add, picks your
+  discipline and the form (Physical Therapy Note - LTCH [E50] / eval E79, OT
+  L84 / E81, SLP Daily Session Note S90 / S80) and presses OK. **Copy m/d**
+  selects the last daily note and presses WellSky's Copy. If a step isn't
+  found, it stops and says what to click. **Copy missed notes** copies room,
+  patient and missed days. Tests: `node --test modules/caseload/test/*.test.js`.
 
 **Settings** (the gear in the header) are saved per WellSky user name in this
 browser: which tabs to show and your default facility (Shreveport unless you

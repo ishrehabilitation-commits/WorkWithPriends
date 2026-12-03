@@ -1,6 +1,7 @@
 /* WorkWithPriends – Caseload tab data: which patients belong on a therapist's
  * list, which work days have no note, who wrote today's note, and how many
- * assistant visits since the last PT (or OT) visit.
+ * assistant visits since the last PT (or OT) visit. Notes come from each
+ * patient's Notes list (HOHNOTE), whose NOTEDISC says PT, PTA, OT, COTA or SLP.
  * Pure functions only (no chrome.* calls) so it can be tested in Node.
  * Uses the census rows from census-data.js (WWPCensus.mergeData). */
 (function (root) {
@@ -12,14 +13,15 @@
   const LIST_LABEL = { PT: 'PT', OT: 'OT', ST: 'SLP' };
   const USER_DISCIPLINES = ['PT', 'PTA', 'OT', 'COTA', 'SLP'];
 
-  // Daily note forms (form description as WellSky lists it), per list. Evaluations come
-  // from the census (WWPCensus.EVAL_FORMS). A name that doesn't exist just finds nothing,
-  // so both spellings are tried. Editable in the tab's Note forms box.
-  const NOTE_FORMS = {
-    PT: ['PT Note - LTCH [E50]', 'PT Note - LTCH'],
-    OT: ['OT Note - LTCH [L84]', 'OT Note - LTCH'],
-    ST: ['SLP Note - LTCH', 'SLP Daily Note - LTCH', 'ST Note - LTCH', 'Speech Therapy Note - LTCH'],
+  // Therapy note forms, from WellSky's form list (HXHFORMCL). Each list has an
+  // evaluation (note tag ADM) and a daily note (DLY). Used to pick the form on Add.
+  const FORMS = {
+    PT: { eval: 'E79', daily: 'E50', evalName: 'Physical Therapy Initial Evaluation LTCH [E79]', dailyName: 'Physical Therapy Note - LTCH' },
+    OT: { eval: 'E81', daily: 'L84', evalName: 'Occupational Therapy Initial Evaluation LTCH [E81]', dailyName: 'Occupational Therapy Note - LTCH' },
+    ST: { eval: 'S80', daily: 'S90', evalName: 'SLP Initial Evaluation - LTCH', dailyName: 'SLP Daily Session Note' },
   };
+  // Note disciplines (NOTEDISC) that are assistants.
+  const ASSISTANTS = /^(PTA|COTA|OTA|SLPA)$/i;
 
   // Assistant supervision. PT: the PT has to make the 12th visit, and see the patient at
   // least every 30 days. OT has more leeway, so OT only shows the count.
@@ -82,69 +84,46 @@
     return wd !== 0 && wd !== 6 && !holidayName(n);
   }
 
-  /* ---------- WellSky queries ---------- */
-  // Note headers (who and when) for one form, current patients at the facility, since `fromYmd`.
-  function noteFormQuery(facility, formName, fromYmd) {
-    return {
-      application: 'EMRFRMHDR',
-      fields: ['HMLMAST4L_MMACCT', 'HMLMAST4L_MMPLV6', 'TXPFHDR_FRMCOD_DSC', 'TXPFHDR_FRMABY', 'TXPFHDR_FRMADT'],
-      where: [
-        { field: 'HMLMAST4L_MMPLV6', op: '=', value: String(facility), type: 'C' },
-        { field: 'HMLMAST4L_MMDSDT', op: '=', value: '0' },
-        { field: 'TXPFHDR_FRMCOD_DSC', op: '=', value: `'${formName}'`, type: 'D' },
-        { field: 'TXPFHDR_FRMADT', op: '>=', value: String(fromYmd) },
-      ],
-    };
-  }
-
-  // The disciplines a user can write notes as (the same lookup WellSky's Add note runs).
-  function buildDisciplinesBody({ userId, token, user }) {
+  /* ---------- WellSky: a patient's notes list (HOHNOTE, what the chart's Notes screen loads) ---------- */
+  function buildNotesBody({ userId, token, facility, account, from, to }) {
     return JSON.stringify({
-      name: 'HXHDISPLU', timeout: 90000,
-      data: { USERID: userId, PASSWD: token, REQUSER: user, REQCLIN: '', REQDATE: 0, REQTIME: 0 },
+      name: 'HOHNOTE', timeout: 90000,
+      data: {
+        USERID: userId, PASSWD: token,
+        REQINPUT: {
+          REQLV6: Number(facility), REQACC: Number(account), REQSEQ: 0, REQSTS: '', REQTYP: 'N', REQDSC: '', REQUSR: '',
+          REQLIN: 0, REQTAG: '', REQFDT: String(from), REQTDT: String(to), RQASCD: '', RQASRV: '', RQASEQ: 0, RQADAT: 0,
+          REQMEF: '', REQTEXT: '', REQOPT: 'I', RQDISPLAY: '', RQTMPLATE: '', RQDOEN: 'Y',
+        },
+        RUNTYPE: '',
+      },
     });
   }
-  function parseDisciplines(text) {
+  const asArray = r => (!r ? [] : Array.isArray(r) ? r : [r]);
+  // -> therapy notes only (PT/PTA, OT/COTA, SLP), newest first, mistakes left out:
+  //    { seq, date, time, disc, list, assistant, tag, by, byId, form, formSeq, status }
+  function parseNotes(text) {
     const j = typeof text === 'string' ? JSON.parse(text) : text;
-    if (j.RTRNCD) throw new Error('HXHDISPLU error: ' + j.RTRNCD);
-    const r = j.DISPINFO;
-    return (!r ? [] : Array.isArray(r) ? r : [r]).map(x => ({ code: String(x.CODE || '').trim(), desc: String(x.DESCRIPTION || '').trim() }));
-  }
-
-  // Whether an author writes as the therapist or the assistant on a list, from their
-  // HXHDISPLU entries. null when they have no entry for that discipline (or lookup failed).
-  const FAMILY = {
-    PT: e => /^PTA?$/i.test(e.code) || /physical/i.test(e.desc),
-    OT: e => /^(C?OTA?|OTR)$/i.test(e.code) || /occupational/i.test(e.desc),
-    ST: e => /^(SLP|ST|SLPA)$/i.test(e.code) || /speech/i.test(e.desc),
-  };
-  const isAssistantEntry = e => /^(PTA|COTA|OTA|SLPA)$/i.test(e.code) || /assist/i.test(e.desc);
-  function authorRole(entries, list) {
-    if (!entries || !FAMILY[list]) return null;
-    const fam = entries.filter(FAMILY[list]);
-    if (fam.some(e => !isAssistantEntry(e))) return 'therapist';
-    if (fam.some(isAssistantEntry)) return 'assistant';
-    return null;
-  }
-
-  /* ---------- notes ---------- */
-  // rowsByList = { PT: [dataHub rows], OT: [...], ST: [...] } -> Map(list -> Map(acct -> [note]))
-  function indexNotes(rowsByList) {
-    const out = new Map();
-    for (const [list, rows] of Object.entries(rowsByList || {})) {
-      const byAcct = new Map(), seen = new Set();
-      for (const r of rows || []) {
-        const acct = String(r.MMACCT), date = Number(r.FRMADT), by = String(r.FRMABY || '').trim();
-        if (!date) continue;
-        const k = [acct, date, by, r.FRMCOD_DSC].join('|');
-        if (seen.has(k)) continue;
-        seen.add(k);
-        if (!byAcct.has(acct)) byAcct.set(acct, []);
-        byAcct.get(acct).push({ date, by, form: String(r.FRMCOD_DSC || '') });
-      }
-      out.set(list, byAcct);
+    if (j.RTRNCD) throw new Error('HOHNOTE error: ' + j.RTRNCD);
+    const forms = new Map();
+    for (const t of asArray(j.NOTETXT)) {
+      const m = String(t.NOTETEXT || '').match(/^\s*Form:\s*(.*?)\s*$/);
+      if (m && !forms.has(String(t.NOTETXTSEQ))) forms.set(String(t.NOTETXTSEQ), m[1].replace(/\s+/g, ' '));
     }
-    return out;
+    return asArray(j.NOTEINFO)
+      .filter(n => !Number(n.MSTKDATE))
+      .map(n => {
+        const disc = String(n.NOTEDISC || '').trim().toUpperCase();
+        return {
+          seq: Number(n.NOTESEQ), date: Number(n.NOTEDATE), time: Number(n.NOTETIME), disc, list: listFor(disc),
+          assistant: ASSISTANTS.test(disc), tag: String(n.NOTETAG || '').trim(),
+          by: String(n.ENTERBYNAME || n.NOTELASTUSER || '').trim(), byId: String(n.ENTERBY || '').trim(),
+          form: forms.get(String(n.NOTESEQ)) || String(n.TAGDESC || ''), formSeq: Number(n.TMPSEQNUM) || 0,
+          status: String(n.STATUSDESC || ''),
+        };
+      })
+      .filter(n => n.list && n.date)
+      .sort((a, b) => b.date - a.date || b.time - a.time);
   }
 
   const needsEval = (row, list) => !!(row[list]?.order && row[list].order.active && !row[list].evalDate);
@@ -156,15 +135,16 @@
 
   /**
    * One patient's status on a list.
-   *   notes  [{date, by, form}] for this list (from indexNotes)
-   *   roles  Map/obj author -> 'therapist' | 'assistant' | null
+   *   notes  this patient's notes (parseNotes), any discipline; only this list's are used
    *   opts   { today: ymd, lookbackDays }
    */
-  function patientStatus(row, list, notes, roles, opts) {
+  function patientStatus(row, list, notes, opts) {
     const today = opts.today, x = row[list] || {};
-    const role = by => (roles instanceof Map ? roles.get(by) : roles?.[by]) ?? null;
-    const events = (notes || []).map(n => ({ ...n, eval: false }));
-    if (x.evalDate) events.push({ date: Number(x.evalDate), by: x.evalBy || '', form: 'Evaluation', eval: true });
+    const events = (notes || []).filter(n => n.list === list).map(n => ({ ...n, eval: n.tag === 'ADM' }));
+    // The census eval date counts as a therapist visit even when it's older than the notes pulled.
+    if (x.evalDate && !events.some(e => e.date === Number(x.evalDate) && e.eval)) {
+      events.push({ date: Number(x.evalDate), by: x.evalBy || '', form: 'Evaluation', eval: true, assistant: false, disc: list });
+    }
     events.sort((a, b) => a.date - b.date);
     const byDate = new Map();
     for (const e of events) { if (!byDate.has(e.date)) byDate.set(e.date, []); byDate.get(e.date).push(e); }
@@ -173,9 +153,11 @@
     const status = {
       needsEval: needsEval(row, list),
       written: todays.length > 0,
-      writtenBy: [...new Set(todays.map(e => e.by).filter(Boolean))],
+      writtenBy: [...new Set(todays.map(e => e.by ? `${e.by}${e.disc ? ' (' + e.disc + ')' : ''}` : '').filter(Boolean))],
       todayForms: todays.map(e => e.form),
       lastNote: events.length ? events[events.length - 1] : null,
+      // Newest daily note, for Copy.
+      lastDaily: [...events].reverse().find(e => e.tag === 'DLY' && e.seq) || null,
       missing: [],
       workDay: isWorkDay(today),
     };
@@ -187,13 +169,12 @@
     }
 
     // Visits since the last therapist visit (an eval always counts as one).
-    const isTherapistDay = d => byDate.get(d).some(e => e.eval || role(e.by) === 'therapist');
+    const isTherapistDay = d => byDate.get(d).some(e => e.eval || !e.assistant);
     const dates = [...byDate.keys()].sort((a, b) => a - b);
     const lastTher = [...dates].reverse().find(isTherapistDay) || null;
     if (lastTher) {
       const after = dates.filter(d => d > lastTher);
       const visitsSince = after.length;
-      const unknown = after.some(d => byDate.get(d).some(e => role(e.by) === null));
       const daysSince = daysBetween(lastTher, today);
       // The next visit to be written (the one the therapist has to make when it hits the limit).
       const nextVisit = visitsSince + 1;
@@ -206,7 +187,7 @@
         else if (nextVisit >= rule.visits || daysSince >= rule.warnDays) level = 'due';
       }
       status.supervision = {
-        lastTherapist: lastTher, daysSince, visitsSince, todayVisit, nextVisit, unknownAuthors: unknown, level,
+        lastTherapist: lastTher, daysSince, visitsSince, todayVisit, nextVisit, level,
         dueBy: rule ? addDays(lastTher, rule.days) : null, rule,
       };
     }
@@ -214,11 +195,12 @@
   }
 
   // The rows for one list, filtered by patient type.
-  function buildList(patients, list, notesIdx, roles, opts) {
-    const notes = notesIdx?.get(list) || new Map();
+  // notesByAcct: Map(acct -> parseNotes result); a patient missing from it hasn't loaded yet.
+  function buildList(patients, list, notesByAcct, opts) {
     return (patients || [])
       .filter(r => onList(r, list) && typeMatch(r, opts.typePref))
-      .map(r => ({ row: r, acct: r.acct, room: r.room, name: r.name, ...patientStatus(r, list, notes.get(r.acct), roles, opts) }));
+      .map(r => ({ row: r, acct: r.acct, room: r.room, name: r.name, loaded: !!notesByAcct?.has(r.acct),
+        ...patientStatus(r, list, notesByAcct?.get(r.acct), opts) }));
   }
 
   // "101A  Doe, Jane: 12/1, 12/2" lines for the copy button.
@@ -227,9 +209,9 @@
   }
 
   const api = {
-    LISTS, LIST_LABEL, USER_DISCIPLINES, NOTE_FORMS, SUPERVISION,
+    LISTS, LIST_LABEL, USER_DISCIPLINES, FORMS, SUPERVISION,
     disciplineFromText, listFor, ymd, addDays, daysBetween, mmdd, easter, holidays, holidayName, isWorkDay,
-    noteFormQuery, buildDisciplinesBody, parseDisciplines, authorRole, indexNotes,
+    buildNotesBody, parseNotes,
     needsEval, onList, typeMatch, patientStatus, buildList, missingText,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

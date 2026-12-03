@@ -1,10 +1,14 @@
 /*
  * WorkWithPriends – Caseload bridge (MAIN world).
- * Opens a patient's chart on Notes and, for "+ Note" / "+ Eval", presses the
- * Notes list's own Add button so WellSky's discipline and form picker comes up.
- * Nothing is saved here; the therapist picks the form and writes the note.
- *   wwp:cl:open {lv6, account, mrn, add, disc} -> wwp:cl:status {msg, err} …,
- *                                                 wwp:cl:opened {ok, error, added}
+ * Opens a patient's chart on Notes, then for
+ *   add:  presses the Notes list's Add, picks your discipline and the form
+ *         (daily note or eval), and presses OK, so a new note opens (HXHFORM REQFLG A)
+ *   copy: selects the last daily note and presses Copy, like WellSky's own Copy
+ *         (HXHFORM REQFLG C), picking your discipline when asked
+ * Nothing is saved here; the therapist writes and saves the note. When a step
+ * can't be found it stops and says what to click.
+ *   wwp:cl:open {lv6, account, mrn, mode, disc, formCode, copySeq}
+ *     -> wwp:cl:status {msg, err} …, wwp:cl:opened {ok, error, message}
  * Same chart-opening steps as modules/gg/navigator.js, but it doesn't wait for
  * notes to exist (a new patient has none).
  */
@@ -59,49 +63,108 @@
     return notes;
   }
 
-  // The Notes toolbar's Add button. Its item id isn't known for sure, so look for it by id or text.
-  function findAdd(notes) {
-    const byId = ['#add', '#adds', '#addNote', '#addnote', '#new'].map(s => notes.down(s)).find(Boolean);
-    if (byId) return byId;
-    return notes.query('button').find(b => /^\s*(add|new)\b/i.test(b.text || '') || /add/i.test(b.itemId || '') || /^\s*add\b/i.test(b.tooltip || ''));
+  // Toolbar buttons and the Update menu's items, found by item id or text (the ids aren't known for sure).
+  function controls(notes) {
+    const upd = notes.down('#updates');
+    const menus = [upd && upd.menu].filter(Boolean);
+    return [...notes.query('button'), ...menus.flatMap(m => m.query('menuitem'))];
+  }
+  const byId = (notes, ids) => ids.map(s => {
+    const upd = notes.down('#updates');
+    return notes.down(s) || (upd && upd.menu && upd.menu.down(s));
+  }).find(Boolean);
+  const find = (notes, ids, re) => byId(notes, ids) || controls(notes).find(c => re.test(c.text || '') || re.test(c.itemId || ''));
+  const findAdd = notes => find(notes, ['#add', '#adds', '#addNote', '#addnote', '#new'], /^\s*add\b/i);
+  const findCopy = notes => find(notes, ['#copy', '#copies', '#copyNote'], /^\s*copy\b/i);
+
+  function press(c, notes, flag) {
+    if (c.isXType && c.isXType('menuitem')) {
+      if (c.handler) return c.handler.call(c.scope || c, c, null);
+      if (notes.onUpdateClick) return notes.onUpdateClick(c, flag);
+    }
+    if (c.menu) return c.showMenu();
+    if (c.el && c.el.dom) return c.el.dom.click();
+    return c.fireHandler && c.fireHandler();
   }
 
-  // After Add, WellSky asks which discipline to write as (HXHDISPLU). Pre-select ours if
-  // the picker is a combo or grid with that code; the therapist still presses OK.
-  async function preselectDiscipline(disc) {
-    if (!disc) return false;
-    const codes = disc === 'SLP' ? ['SLP', 'ST'] : [disc];
-    const win = await waitFor(() => Ext.ComponentQuery.query('window').find(w => w.isVisible() && !w.isDestroyed), 6000);
-    if (!win) return false;
+  // WellSky's pickers after Add / Copy: pick a record whose CODE / FORMCODE matches.
+  function pickIn(win, field, values) {
     for (const c of win.query('combobox')) {
       const st = c.getStore && c.getStore();
-      const rec = st && st.findRecord && codes.map(k => st.findRecord(c.valueField || 'CODE', k, 0, false, true, true)).find(Boolean);
+      if (!st || !st.findRecord) continue;
+      const rec = values.map(v => st.findRecord(field, v, 0, false, true, true)).find(Boolean);
       if (rec) { c.setValue(rec.get(c.valueField)); c.fireEvent('select', c, rec); return true; }
     }
-    for (const g of win.query('grid')) {
-      const st = g.getStore();
-      const rec = codes.map(k => st.findRecord('CODE', k, 0, false, true, true)).find(Boolean);
-      if (rec) { g.getSelectionModel().select(rec); return true; }
+    for (const g of win.query('grid, dataview')) {
+      const st = g.getStore && g.getStore();
+      if (!st || !st.findRecord) continue;
+      const rec = values.map(v => st.findRecord(field, v, 0, false, true, true)).find(Boolean);
+      if (rec) { g.getSelectionModel().select(rec); g.fireEvent('itemclick', g, rec); return true; }
     }
     return false;
   }
+  const okButton = win => win.query('button').find(b => !b.isDisabled() && b.isVisible() && /^\s*(ok|select|continue|open|accept|done)\s*$/i.test(b.text || ''));
+  const visibleWindows = () => Ext.ComponentQuery.query('window').filter(w => w.isVisible() && !w.isDestroyed && !w.hidden);
+
+  // Up to two pickers (discipline, then form). Only presses OK on a picker where it chose something.
+  async function handlePickers(before, disc, formCode) {
+    const discs = disc === 'SLP' ? ['SLP', 'ST'] : [disc];
+    const out = { disc: false, form: false, pressed: false, window: false };
+    for (let round = 0; round < 2; round++) {
+      const win = await waitFor(() => visibleWindows().find(w => !before.has(w.id)), round ? 4000 : 6000);
+      if (!win) break;
+      out.window = true;
+      before.add(win.id);
+      await sleep(300);
+      const d = !!disc && pickIn(win, 'CODE', discs);
+      const f = !!formCode && (pickIn(win, 'FORMCODE', [formCode]) || pickIn(win, 'CODE', [formCode]));
+      out.disc = out.disc || d; out.form = out.form || f;
+      if (!d && !f) break;                       // a picker we don't recognize: leave it to the therapist
+      // A picker that holds both and only got one of them: let the therapist finish it.
+      if (formCode && win.query('combobox, grid').length > 1 && !(d && f)) break;
+      await sleep(250);
+      const ok = okButton(win);
+      if (!ok) break;
+      ok.el.dom.click();
+      out.pressed = true;
+      await sleep(600);
+      if (!formCode || f) break;
+    }
+    return out;
+  }
 
   document.addEventListener('wwp:cl:open', async e => {
-    const { lv6, account, add, disc } = read(e);
+    const { lv6, account, mode, disc, formCode, copySeq } = read(e);
     let { mrn } = read(e);
     try {
       if (!(window.Ext && window.HCS && HCS.viewport && HCS.view && HCS.view.Utils)) throw new Error('WellSky is still loading. Wait for the main screen and try again.');
       if (!mrn) { status('Looking up the MRN…'); mrn = await findMrn(lv6, account); }
       if (!mrn) throw new Error("Couldn't find this patient's MRN in the work list.");
       const notes = await openNotes(lv6, account, mrn);
-      if (!add) { send('wwp:cl:opened', { ok: true, added: false }); return; }
+      if (mode !== 'add' && mode !== 'copy') { send('wwp:cl:opened', { ok: true, message: 'Notes are open.' }); return; }
       await sleep(300);
-      const btn = await waitFor(() => { const b = findAdd(notes); return b && !b.isDisabled() ? b : null; }, 4000);
-      if (!btn) { send('wwp:cl:opened', { ok: true, added: false, error: "Notes are open, but I couldn't find the Add button. Click Add yourself." }); return; }
-      status('Adding a note…');
-      if (btn.menu) btn.showMenu(); else if (btn.el && btn.el.dom) btn.el.dom.click(); else btn.fireHandler();
-      const picked = await preselectDiscipline(disc).catch(() => false);
-      send('wwp:cl:opened', { ok: true, added: true, picked });
+      const grid = notes.down('#notesGrid');
+      if (mode === 'copy') {
+        const st = grid.getStore();
+        const rec = st.findBy(r => String(r.get('NOTESEQ')) === String(copySeq));
+        if (rec < 0) { send('wwp:cl:opened', { ok: true, message: "Notes are open, but that note isn't in the list. Select it and click Copy." }); return; }
+        const r = st.getAt(rec);
+        grid.getSelectionModel().select(r);
+        grid.getView().focusRow && grid.getView().focusRow(r);
+        await sleep(400);                                        // let the toolbar enable
+      }
+      const word = mode === 'copy' ? 'Copy' : 'Add';
+      const ctl = await waitFor(() => { const c = mode === 'copy' ? findCopy(notes) : findAdd(notes); return c && !c.isDisabled() ? c : null; }, 4000);
+      if (!ctl) { send('wwp:cl:opened', { ok: true, message: `Notes are open${mode === 'copy' ? ' with the note selected' : ''}. Click ${word}; I couldn't find the button.` }); return; }
+      status(mode === 'copy' ? 'Copying the last note…' : 'Adding a note…');
+      const before = new Set(visibleWindows().map(w => w.id));
+      press(ctl, notes, mode === 'copy' ? 'C' : 'A');
+      const r = await handlePickers(before, disc, mode === 'add' ? formCode : null).catch(() => ({}));
+      const need = [!r.disc && 'your discipline', mode === 'add' && !r.form && 'the form'].filter(Boolean);
+      const message = r.pressed
+        ? (mode === 'copy' ? 'The copied note is opening.' : 'A new note is opening.')
+        : r.window ? `Pick ${need.join(' and ') || 'OK'} to finish.` : `Pressed ${word}. Finish in WellSky.`;
+      send('wwp:cl:opened', { ok: true, message });
     } catch (err) {
       send('wwp:cl:opened', { ok: false, error: err.message });
     }

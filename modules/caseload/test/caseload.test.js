@@ -31,15 +31,20 @@ test('disciplineFromText reads WellSky discipline text', () => {
   assert.equal(CL.listFor('SLP'), 'ST');
 });
 
-test('authorRole from HXHDISPLU entries', () => {
-  const pt = [{ code: 'BUS', desc: 'Admissions Team' }, { code: 'OT', desc: 'Occupational Therapist' }, { code: 'PT', desc: 'Physical Therapist' }];
-  assert.equal(CL.authorRole(pt, 'PT'), 'therapist');
-  assert.equal(CL.authorRole([{ code: 'PTA', desc: 'Physical Therapist Assistant' }], 'PT'), 'assistant');
-  assert.equal(CL.authorRole([{ code: 'COTA', desc: 'Certified Occupational Therapy Assistant' }], 'OT'), 'assistant');
-  assert.equal(CL.authorRole([{ code: 'COTA', desc: 'x' }], 'PT'), null);
-  assert.equal(CL.authorRole(null, 'PT'), null);
-  assert.deepEqual(CL.parseDisciplines('{"DISPINFO":{"CODE":"PT","DESCRIPTION":"Physical Therapist"},"RTRNCD":""}'),
-    [{ code: 'PT', desc: 'Physical Therapist' }]);
+const hohnote = (notes) => JSON.stringify({
+  RTRNCD: '',
+  NOTEINFO: notes.map(([seq, date, time, disc, tag, by, mistake]) => ({ NOTESEQ: String(seq), NOTEDATE: String(date), NOTETIME: String(time),
+    NOTEDISC: disc, NOTETAG: tag, ENTERBYNAME: by, ENTERBY: 'U' + seq, TMPSEQNUM: '1', STATUSDESC: 'Confirmed', MSTKDATE: mistake ? '20261201' : '0' })),
+  NOTETXT: notes.map(([seq, , , disc]) => ({ NOTETXTSEQ: String(seq), NOTELINE: '1', NOTETEXT: `Form: ${disc === 'LPN' ? 'Free Text Note' : 'Physical Therapy Note - LTCH'} ` })),
+});
+
+test('parseNotes keeps therapy notes, drops mistakes, reads form and discipline', () => {
+  const n = CL.parseNotes(hohnote([[1, 20261201, 700, 'LPN', 'RNN', 'Nurse, A'], [2, 20261201, 1838, 'PTA', 'DLY', 'Assist, B'],
+    [3, 20261130, 1901, 'PT', 'DLY', 'Therapist, C'], [4, 20261129, 900, 'PT', 'DLY', 'Therapist, C', true], [5, 20261127, 1007, 'OT', 'ADM', 'Occ, D']]));
+  assert.deepEqual(n.map(x => [x.seq, x.list, x.assistant, x.tag]), [[2, 'PT', true, 'DLY'], [3, 'PT', false, 'DLY'], [5, 'OT', false, 'ADM']]);
+  assert.equal(n[1].form, 'Physical Therapy Note - LTCH');
+  assert.equal(n[0].by, 'Assist, B');
+  assert.match(CL.buildNotesBody({ userId: 'U', token: 'T', facility: 204, account: 1, from: 20261101, to: 20261202 }), /"REQFDT":"20261101"/);
 });
 
 const row = (acct, room, type, pt = {}, extra = {}) => ({
@@ -66,11 +71,12 @@ test('patientStatus: written today, missed work days, assistant visit count', ()
   // Today Wed 12/2/2026. Eval Mon 11/16 by the PT; PTA notes on most days since.
   const r = row('1', '101A', 'LTCH', { caseload: 'Yes', evalDate: 20261116, evalBy: 'PTONE' });
   const notes = [20261117, 20261118, 20261119, 20261120, 20261123, 20261124, 20261125, 20261130, 20261202]
-    .map(date => ({ date, by: 'PTAONE', form: 'PT Note - LTCH' }));
-  const roles = new Map([['PTONE', 'therapist'], ['PTAONE', 'assistant']]);
-  const s = CL.patientStatus(r, 'PT', notes, roles, { today: 20261202, lookbackDays: 14 });
+    .map((date, k) => ({ seq: k + 1, date, by: 'Assist, B', disc: 'PTA', list: 'PT', assistant: true, tag: 'DLY', form: 'PT Note' }));
+  notes.push({ seq: 50, date: 20261201, by: 'Occ, D', disc: 'OT', list: 'OT', assistant: false, tag: 'DLY' }); // other list ignored
+  const s = CL.patientStatus(r, 'PT', notes, { today: 20261202, lookbackDays: 14 });
   assert.equal(s.written, true);
-  assert.deepEqual(s.writtenBy, ['PTAONE']);
+  assert.deepEqual(s.writtenBy, ['Assist, B (PTA)']);
+  assert.equal(s.lastDaily.seq, 9);
   // 11/26 Thanksgiving, 11/27 (Fri) is a work day, 12/1 missed; weekends skipped
   assert.deepEqual(s.missing, [20261127, 20261201]);
   assert.equal(s.supervision.visitsSince, 9);
@@ -81,22 +87,21 @@ test('patientStatus: written today, missed work days, assistant visit count', ()
 
 test('patientStatus: PT due at visit 12 or day 25, overdue past 12 visits or 30 days', () => {
   const r = row('1', '101A', 'LTCH', { caseload: 'Yes', evalDate: 20261101, evalBy: 'PTONE' });
-  const roles = { PTONE: 'therapist', PTAONE: 'assistant' };
-  const days = n => Array.from({ length: n }, (_, i) => ({ date: CL.addDays(20261102, i), by: 'PTAONE', form: 'PT Note' }));
+  const days = n => Array.from({ length: n }, (_, i) => ({ date: CL.addDays(20261102, i), by: 'Assist, B', disc: 'PTA', list: 'PT', assistant: true, tag: 'DLY' }));
   const opts = { today: 20261114, lookbackDays: 14 };
-  assert.equal(CL.patientStatus(r, 'PT', days(10), roles, opts).supervision.level, '');
-  assert.equal(CL.patientStatus(r, 'PT', days(11), roles, opts).supervision.level, 'due');      // next is visit 12
-  assert.equal(CL.patientStatus(r, 'PT', days(12), roles, { ...opts, today: 20261115 }).supervision.level, 'overdue');
-  assert.equal(CL.patientStatus(r, 'PT', days(2), roles, { ...opts, today: 20261126 }).supervision.level, 'due');   // day 25
-  assert.equal(CL.patientStatus(r, 'PT', days(2), roles, { ...opts, today: 20261202 }).supervision.level, 'overdue'); // day 31
+  assert.equal(CL.patientStatus(r, 'PT', days(10), opts).supervision.level, '');
+  assert.equal(CL.patientStatus(r, 'PT', days(11), opts).supervision.level, 'due');      // next is visit 12
+  assert.equal(CL.patientStatus(r, 'PT', days(12), { ...opts, today: 20261115 }).supervision.level, 'overdue');
+  assert.equal(CL.patientStatus(r, 'PT', days(2), { ...opts, today: 20261126 }).supervision.level, 'due');   // day 25
+  assert.equal(CL.patientStatus(r, 'PT', days(2), { ...opts, today: 20261202 }).supervision.level, 'overdue'); // day 31
   // A PT note resets the count.
-  const withPt = [...days(11), { date: 20261113, by: 'PTONE', form: 'PT Note' }];
-  const s = CL.patientStatus(r, 'PT', withPt, roles, { ...opts, today: 20261113 });
+  const withPt = [...days(11), { date: 20261113, by: 'Therapist, C', disc: 'PT', list: 'PT', assistant: false, tag: 'DLY' }];
+  const s = CL.patientStatus(r, 'PT', withPt, { ...opts, today: 20261113 });
   assert.equal(s.supervision.visitsSince, 0);
   assert.equal(s.supervision.todayVisit, 0);
   // OT shows the count but never flags.
   const o = row('2', '102A', 'LTCH', {}, { OT: { evalDate: 20261101, evalBy: 'OTONE', caseload: 'Yes' } });
-  const so = CL.patientStatus(o, 'OT', days(20).map(n => ({ ...n, by: 'COTAONE' })), { OTONE: 'therapist', COTAONE: 'assistant' }, { today: 20261202, lookbackDays: 14 });
+  const so = CL.patientStatus(o, 'OT', days(20).map(n => ({ ...n, disc: 'COTA', list: 'OT' })), { today: 20261202, lookbackDays: 14 });
   assert.equal(so.supervision.visitsSince, 20);
   assert.equal(so.supervision.level, '');
 });
@@ -106,12 +111,10 @@ test('needs eval: no missed days, flagged; buildList filters by type', () => {
     row('1', '101A', 'LTCH', { order: { active: true, date: 20261201 } }),
     row('2', '102A', 'Rehab', { caseload: 'Yes', evalDate: 20261130 }),
   ];
-  const idx = CL.indexNotes({ PT: [{ MMACCT: '2', FRMADT: '20261201', FRMABY: 'PTAONE', FRMCOD_DSC: 'PT Note - LTCH' },
-    { MMACCT: '2', FRMADT: '20261201', FRMABY: 'PTAONE', FRMCOD_DSC: 'PT Note - LTCH' }] });
-  assert.equal(idx.get('PT').get('2').length, 1);  // duplicates dropped
-  const ltac = CL.buildList(pts, 'PT', idx, new Map(), { today: 20261202, lookbackDays: 14, typePref: 'ltac' });
+  const idx = new Map([['2', [{ seq: 1, date: 20261201, by: 'Assist, B', disc: 'PTA', list: 'PT', assistant: true, tag: 'DLY' }]]]);
+  const ltac = CL.buildList(pts, 'PT', idx, { today: 20261202, lookbackDays: 14, typePref: 'ltac' });
   assert.deepEqual(ltac.map(i => [i.acct, i.needsEval, i.missing.length]), [['1', true, 0]]);
-  const both = CL.buildList(pts, 'PT', idx, new Map(), { today: 20261202, lookbackDays: 14, typePref: 'both' });
+  const both = CL.buildList(pts, 'PT', idx, { today: 20261202, lookbackDays: 14, typePref: 'both' });
   assert.deepEqual(both.find(i => i.acct === '2').missing, []);
   assert.equal(CL.missingText(both), '');
 });
