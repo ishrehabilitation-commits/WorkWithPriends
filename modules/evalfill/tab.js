@@ -76,8 +76,11 @@
         <h3>What the packet says</h3>
         <div class="ef-sum"></div>
         <div class="ef-namechk"></div>
-        <ul class="ef-items"></ul>
-        <ul class="ef-notes"></ul>
+        <details class="ef-details">
+          <summary>Details <span class="ef-muted ef-count"></span></summary>
+          <ul class="ef-items"></ul>
+          <ul class="ef-notes"></ul>
+        </details>
       </section>
       <section class="ef-card" data-s="3" hidden>
         <h3>Fill the eval</h3>
@@ -148,6 +151,7 @@
         </li>`;
       }).join('') || '<li class="ef-empty">No values found.</li>';
       $('.ef-notes').innerHTML = (x.notes || []).map(n => `<li>${esc(n)}</li>`).join('');
+      $('.ef-count').textContent = `${x.items.length} value${x.items.length === 1 ? '' : 's'}${prefs.concerns && s.concerns ? ` · ${s.concerns} concern${s.concerns === 1 ? '' : 's'}` : ''}`;
     }
 
     function renderNameCheck() {
@@ -200,6 +204,7 @@
         return;
       }
       renderNameCheck();
+      $('.ef-details').open = !state.nameOk;
       stepTo(3);
       renderOptions();
       setStatus(`${label}: ${x.items.length} value${x.items.length === 1 ? '' : 's'} found. Open the PT eval in Full Form View, then start.`);

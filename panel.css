@@ -388,6 +388,10 @@ td.tot { font-weight: 600; border-left: 1px solid var(--line); }
 .evalfill .ef-chip.inf { background: #fff3c4; color: #8a5a00; }
 .evalfill .ef-chip.con { background: #fbe3df; color: var(--short); }
 .evalfill .ef-items { max-height: 320px; overflow: auto; }
+.evalfill .ef-details > summary { cursor: pointer; padding: 4px 0; font-size: 12px; font-weight: 600; color: var(--chrome); list-style: none; }
+.evalfill .ef-details > summary::-webkit-details-marker { display: none; }
+.evalfill .ef-details > summary::before { content: "▸"; display: inline-block; width: 14px; transition: transform .15s; }
+.evalfill .ef-details[open] > summary::before { transform: rotate(90deg); }
 .evalfill .ef-items li { padding: 6px 8px; margin-bottom: 4px; border-radius: 5px; border-left: 4px solid; font-size: 12px; }
 .evalfill .ef-items li.doc { border-color: #4caf50; background: #f3faf5; }
 .evalfill .ef-items li.inf { border-color: #f2c200; background: #fffbea; }
