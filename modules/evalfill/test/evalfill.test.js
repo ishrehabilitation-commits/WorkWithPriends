@@ -3,6 +3,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const EF = require('../evalfill-data.js');
 const PX = require('../packet-extractor.js');
+const IRF = require('../irf-screen-extractor.js');
 
 const item = (str, x, y) => ({ str, transform: [1, 0, 0, 1, x, y] });
 
@@ -127,4 +128,65 @@ test('forForm: OT eval moves precautions, drops what E81 lacks, PT unchanged', (
   assert.ok(!by.safety && !by.pain, 'no safety awareness or pain question on E81');
   assert.ok(ot.notes.some(n => /Pain isn't on the OT eval/.test(n)));
   assert.equal(x.items.find(i => i.id === 'precautions').q, 7786, 'original not changed');
+});
+
+// A made-up IRF Pre-admission Screen (Netsmart layout). "(DWLQJ" is how some of these
+// PDFs encode "Eating" (every letter shifted); the extractor has to undo that.
+const shift = s => s.replace(/[A-Za-z]/g, c => String.fromCharCode(c.charCodeAt(0) - 29));
+const IRF_PAGES = [
+  ['Sample, Pat', 'Test Rehab Hospital', 'Pre-admission Screen', 'Patient Information', 'Sample, Pat 1 Main Street',
+    '01/02/1950, 76, 000-00-0000', 'Language English, No', 'Printed by tester Page 1 of 3'].join('\n'),
+  ['Sample, Pat', 'Test Rehab Hospital', 'Pre-admission Screen', 'Prior Level of Function', 'Self Care Independent',
+    'Indoor Mobility (Ambulation) Needed some help', 'Functional Cognition Independent', 'Prior Device Use Walker, Cane',
+    'History of Present Illness Made-up story. Needs MAX assist for bed mobility and transfers and', 'significant assistance with all self-care ADLs.',
+    'Impairment Group 8.11 - Test', 'Etiologic Diagnosis S72.001A, Test fracture of hip', 'Page 2 of 3'].join('\n'),
+  ['Sample, Pat', 'Test Rehab Hospital', 'Pre-admission Screen', 'Precautions', 'Precautions Safety/Fall Precautions, Weight-bearing as Tolerated',
+    'Pertinent Past Medical History COPD, HTN, and CHF', 'Weight 150.0 (pounds)/68.0 (kgs)',
+    shift('Eating') + ' 04 - Supervision or touching assist', '| Oral hygiene t | 03 - Partial/Moderate assist |',
+    'Roll left and right 02 - Substantial/Maximal assist', shift('Sittostand') + ' 01 - Dependent',
+    'Walk 10 feet 88 - Not attempted due to', 'Expression 4. Without difficulty', 'Page 3 of 3'].join('\n'),
+];
+
+test('IRF Pre-admission Screen: values, shifted labels, OCR table residue, concerns', () => {
+  const x = IRF.extract(['cover', ...IRF_PAGES]);
+  const by = Object.fromEntries(x.items.map(i => [i.id, i]));
+  assert.equal(x.patient.name, 'Sample, Pat');
+  assert.equal(x.patient.dob, '01/02/1950');
+  assert.equal(by.lang.select, 'English');
+  assert.equal(by.interp.select, 'No');
+  assert.equal(by.plof.select, '2 - Needed some help');
+  assert.equal(by.plof_self.select, '3 - Independent');
+  assert.deepEqual(by.prior_device.check, ['Walker', 'Cane']);
+  assert.match(by.hpi.text, /^Made-up story\..*self-care ADLs\.$/);
+  assert.equal(by.pt_dx.text, 'Medical dx per referral: Test fracture of hip (S72.001A).');
+  assert.deepEqual(by.wb.check, ['WBAT']);
+  assert.equal(by.pmh_other.text, 'COPD; HTN; CHF.');
+  assert.match(by.objective.text, /150\.0 lb \(68\.0 kg\)/);
+  assert.equal(by.eating.select, '04. Supervision', 'shifted label decoded');
+  assert.equal(EF.isConcern(by.eating), true, 'GG 4 vs significant assist with ADLs');
+  assert.equal(by.oral_hyg.select, '03. Partial', 'OCR | and dagger residue ignored');
+  assert.equal(EF.level(by.oral_hyg), 'documented');
+  assert.equal(by.sit_to_stand.select, '01. Dependent');
+  assert.equal(EF.level(by.roll), 'inferred');
+  assert.ok(!by.walk10, '88 (not attempted) is not filled');
+  assert.equal(by.expression.select, '4.');
+});
+
+test('combine drops extractors that found nothing; markOcr makes everything inferred', () => {
+  const none = PX.extract(IRF_PAGES), irf = IRF.extract(IRF_PAGES);
+  const c = EF.combine([none, irf]);
+  assert.equal(c.items.length, irf.items.length);
+  assert.ok(!c.notes.some(n => /No LTRAX/.test(n)));
+  const o = EF.markOcr(c);
+  assert.ok(o.items.every(i => EF.level(i) === 'inferred' && i.note.includes(EF.OCR_NOTE)));
+  assert.equal(EF.isConcern({ note: EF.OCR_NOTE }), false, 'the OCR note alone is not a concern');
+  assert.equal(EF.isScanned('  \n '), true);
+  assert.equal(EF.screenStart('Pre-admission Screen\nPatient Information'), true);
+});
+
+test('forForm OT: referral dx goes in front of the HPI instead of overwriting it', () => {
+  const ot = EF.forForm(IRF.extract(IRF_PAGES), 'E81');
+  const hpi = ot.items.filter(i => i.q === 7499);
+  assert.equal(hpi.length, 1);
+  assert.match(hpi[0].text, /^Medical dx per referral: Test fracture of hip \(S72\.001A\)\. Made-up story/);
 });
