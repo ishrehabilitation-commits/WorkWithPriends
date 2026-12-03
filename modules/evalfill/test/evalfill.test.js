@@ -59,6 +59,12 @@ const PAGE = [
   'Precautions FALL',
   'Safety Fall Risk',
   'Pain Level [1-10] No pain',
+  'Prior Device Use Manual wheelchair Yes',
+  'Motorized wheelchair and/or scooter No',
+  'Walker Yes',
+  'Sit to stand 3: Partial/moderate assistance',
+  'Toilet transfer 2: Substantial/maximal assistance',
+  'Does the patient use a wheelchair or scooter? Yes',
 ].join('\n');
 
 test('extractor on a made-up LTRAX page: values, levels and concerns', () => {
@@ -98,4 +104,27 @@ test('Document Storage: scan body key and Admit Packet filter (made-up records)'
   assert.deepEqual(docs.map(d => d.file), ['000000000002.pdf', '000000000001.pdf']);
   assert.deepEqual(EF.admitPackets('not json'), []);
   assert.deepEqual(JSON.parse(EF.buildEncodeBody('@x', 'a.pdf')), { sessionToken: '@x', option: 'View', filename: 'a.pdf' });
+});
+
+test('extractor: prior devices, current wheelchair use and transfers (made-up page)', () => {
+  const by = Object.fromEntries(PX.extract([PAGE]).items.map(i => [i.id, i]));
+  assert.deepEqual(by.prior_device.check, ['Manual wheelchair', 'Walker']);
+  assert.equal(by.wheelchair.select, 'Yes');
+  assert.equal(by.sit_to_stand.select, '03. Partial');
+  assert.equal(by.toilet_transfer.select, '02. Substantial');
+  assert.equal(EF.level(by.sit_to_stand), 'inferred');
+});
+
+test('forForm: OT eval moves precautions, drops what E81 lacks, PT unchanged', () => {
+  const x = PX.extract([PAGE]);
+  assert.equal(EF.forForm(x, 'E79'), x);
+  const ot = EF.forForm(x, 'E81');
+  const by = Object.fromEntries(ot.items.map(i => [i.id, i]));
+  assert.equal(ot.template, 'E81');
+  assert.equal(by.precautions.q, 7858);
+  assert.equal(by.precautions.r, 1);
+  assert.equal(by.eating.q, 7754, 'shared GG question keeps its number');
+  assert.ok(!by.safety && !by.pain, 'no safety awareness or pain question on E81');
+  assert.ok(ot.notes.some(n => /Pain isn't on the OT eval/.test(n)));
+  assert.equal(x.items.find(i => i.id === 'precautions').q, 7786, 'original not changed');
 });

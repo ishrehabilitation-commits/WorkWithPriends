@@ -93,7 +93,7 @@ picker in the header applies to every tab.
   selects the last daily note and presses WellSky's Copy. If a step isn't
   found, it stops and says what to click. **Copy missed notes** copies room,
   patient and missed days. Tests: `node --test modules/caseload/test/*.test.js`.
-- **Eval Fill**: fills the PT Initial Evaluation LTCH (E79) from the patient's
+- **Eval Fill**: fills the PT (E79) or OT (E81) Initial Evaluation LTCH from the patient's
   Admit Packet. With the chart open, press **Read admit packet**: it lists the
   chart's Document Storage, opens every Admit Packet the way Document Storage
   does (newest first; the first one with a value wins), or you can choose the PDF. The tab lists what it found:
@@ -107,7 +107,11 @@ picker in the header applies to every tab.
   values are used. Filled fields are never overwritten unless you press Replace
   on that step, and nothing is saved: review and press Save in WellSky. Mode,
   values and concerns are saved per user. Packets that are scanned images (no
-  text) can't be read yet. Tests: `node --test modules/evalfill/test/*.test.js`.
+  text) can't be read yet. It follows whichever eval is open (the **Eval** toggle
+  previews PT or OT). On the OT eval, precautions go to Precautions, the referral
+  diagnosis to History of Present Illness and height/weight to Observations;
+  interpreter, safety awareness and pain have no OT question and are left out.
+  Tests: `node --test modules/evalfill/test/*.test.js`.
 
 **Settings** (the gear in the header) are saved per WellSky user name in this
 browser: which tabs to show and your default facility (Shreveport unless you

@@ -90,7 +90,24 @@
   // token, then GetDocument?token= returns the PDF.
   const buildEncodeBody = (token, file) => JSON.stringify({ sessionToken: token, option: 'View', filename: file });
 
-  const api = { linesFromItems, level, isConcern, included, summarize, nameMatches, mergeExtracts,
+  // ---------- PT (E79) vs OT (E81) ----------
+  // The extractor writes E79 question numbers. Most are the same on E81; these differ.
+  const OT_MOVE = { 7786: { q: 7858, r: 1 },    // Precautions
+    7824: { q: 7499, r: 1 },                     // dx per referral -> History of Present Illness
+    7816: { q: 7859, r: 1 } };                   // Ht / Wt / BMI -> Observations
+  const OT_NONE = { 8210: 'Needs interpreter', 7801: 'Safety awareness', 7815: 'Pain' };
+  const FORMS = { E79: 'PT eval (E79)', E81: 'OT eval (E81)' };
+  function forForm(extract, form) {
+    if (!extract || form !== 'E81') return extract;
+    const notes = [], items = [];
+    for (const it of extract.items || []) {
+      if (OT_NONE[it.q]) { notes.push(`${OT_NONE[it.q]} isn't on the OT eval; left out.`); continue; }
+      items.push(OT_MOVE[it.q] ? { ...it, ...OT_MOVE[it.q] } : it);
+    }
+    return { ...extract, template: 'E81', items, notes: [...(extract.notes || []), ...notes] };
+  }
+
+  const api = { FORMS, forForm, linesFromItems, level, isConcern, included, summarize, nameMatches, mergeExtracts,
     docKey, buildScanBody, buildAuditBody, admitPackets, buildEncodeBody };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WWPEvalFill = api;

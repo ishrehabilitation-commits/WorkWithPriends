@@ -14,6 +14,8 @@
  *
  * WorkWithPriends additions (modules/evalfill/guide.js uses these):
  *   - plan()/apply()/mark() are exported for the step-by-step guide.
+ *   - Also works on "Occupational Therapy Initial Evaluation LTCH [E81]" (FORMS, detect();
+ *     guards/plan take an optional form key, otherwise the open eval is used).
  *   - A 'select' item falls back to a radio with that label (and 'radio' to a dropdown),
  *     since packet-extractor.js writes 'select' for some radio questions.
  *
@@ -41,14 +43,30 @@
   var VERSION = '0.1.0';
   var FORM_CLASS = 'HCS.view.emr.clinicaldoc.FormPanel';
   var RX = /EMRQ\d{4}(\d{7})(\d{3})/;
-  var CATEGORIES = [
-    'PT Patient History', 'Vitals Taken',
-    'PT Current Functional Mobility - Admission Performance/Discharge Goals',
-    'Activities of Daily Living', 'Bowel & Bladder', 'Posture/Tone/Endurance',
-    'Balance/Sensation', 'ROM/Strength', 'Goals/Discharge Planning',
-    'PT Education', 'PT Diagnosis/Assessment', 'PT Weekly Team Conference Note',
-    'Partial/Missing Session'
-  ];
+  // The evals this works on: the tab title, and the categories Full Form View renders.
+  var FORMS = {
+    E79: { name: 'Physical Therapy Initial Evaluation LTCH [E79]', tab: /Physical Therapy Initial Evaluation LTCH\s*\[E79\]/i,
+      categories: [
+        'PT Patient History', 'Vitals Taken',
+        'PT Current Functional Mobility - Admission Performance/Discharge Goals',
+        'Activities of Daily Living', 'Bowel & Bladder', 'Posture/Tone/Endurance',
+        'Balance/Sensation', 'ROM/Strength', 'Goals/Discharge Planning',
+        'PT Education', 'PT Diagnosis/Assessment', 'PT Weekly Team Conference Note',
+        'Partial/Missing Session'] },
+    // WorkWithPriends: from the E81 form definition (HXHFORM) in Jake's HAR.
+    E81: { name: 'Occupational Therapy Initial Evaluation LTCH [E81]', tab: /Occupational Therapy Initial Evaluation LTCH\s*\[E81\]/i,
+      categories: [
+        'OT History', 'Vitals Taken', 'Activities of Daily Living', 'Bowel & Bladder', 'Functional Mobility',
+        'Balance/Posture', 'Cognition', 'ROM/Strength/Visual Perceptual', 'Additional Assessments',
+        'Goals/Discharge Planning', 'OT Education', 'OT Diagnosis/Assessment', 'OT Weekly Team Conference Note',
+        'Partial/Missing Session'] }
+  };
+  // Which supported eval is the active, visible tab ('E79', 'E81' or null).
+  function detect() {
+    var tabs = [].slice.call(document.querySelectorAll('.x-tab-active')).filter(visible);
+    for (var k in FORMS) if (tabs.some(function (t) { return FORMS[k].tab.test(t.textContent); })) return k;
+    return null;
+  }
   var COLORS = { set: '#2e7d32', review: '#ef6c00', keep: '#1565c0', unresolved: '#c62828' };
   var state = { marks: [], undo: [] };
 
@@ -68,8 +86,8 @@
   }
 
   // ---------- guards ----------
-  function guards(expectPatient) {
-    var g = { ok: false, problems: [], patientTab: null, evalTab: null, formId: null, fieldCount: 0 };
+  function guards(expectPatient, formKey) {
+    var g = { ok: false, problems: [], patientTab: null, evalTab: null, formId: null, fieldCount: 0, form: null };
     if (typeof Ext === 'undefined' || !Ext.getCmp) {
       g.problems.push('Ext not found - this module must run in the page (MAIN world), not an isolated content script');
       return g;
@@ -86,10 +104,12 @@
     else if (nameTokens(g.patientTab) !== nameTokens(expectPatient))
       g.problems.push('active patient tab "' + g.patientTab + '" does not match expected "' + expectPatient + '"');
 
+    var key = formKey || detect() || 'E79', F = FORMS[key];
+    g.form = key;
     var evalTabs = [].slice.call(document.querySelectorAll('.x-tab-active')).filter(function (t) {
-      return visible(t) && /Physical Therapy Initial Evaluation LTCH\s*\[E79\]/i.test(t.textContent);
+      return visible(t) && F.tab.test(t.textContent);
     });
-    if (evalTabs.length !== 1) g.problems.push('the "Physical Therapy Initial Evaluation LTCH [E79]" tab is not the active, visible tab');
+    if (evalTabs.length !== 1) g.problems.push('the "' + F.name + '" tab is not the active, visible tab');
     else g.evalTab = tabText(evalTabs[0]);
 
     var panels = [].slice.call(document.querySelectorAll('[id^="HCSclinicalformpanel-"]'))
@@ -104,7 +124,7 @@
         g.fieldCount = cmp.query('field').length;
         var heads = [].slice.call(panels[0].querySelectorAll('.x-panel-header'))
           .map(function (h) { return h.textContent.replace(/\s+/g, ' ').trim(); });
-        g.categoriesMissing = CATEGORIES.filter(function (c) { return heads.indexOf(c) < 0; });
+        g.categoriesMissing = F.categories.filter(function (c) { return heads.indexOf(c) < 0; });
         if (g.categoriesMissing.length)
           g.problems.push('not in Full Form View (categories not rendered: ' + g.categoriesMissing.length + ')');
       }
@@ -269,7 +289,7 @@
   function run(values, opts, doCommit) {
     opts = opts || {};
     clear();
-    var g = guards(opts.expectPatient);
+    var g = guards(opts.expectPatient, opts.form);
     var out = { version: VERSION, mode: doCommit ? 'commit' : 'dry-run', guards: {
       ok: g.ok, problems: g.problems, patientTab: g.patientTab, evalTab: g.evalTab, fieldCount: g.fieldCount } };
     if (!g.ok && !opts.force) { out.aborted = true; return out; }
@@ -300,7 +320,9 @@
 
   global.PTEvalFiller = {
     version: VERSION,
-    guards: function (expectPatient) { var g = guards(expectPatient); delete g.cmp; return g; },
+    guards: function (expectPatient, form) { var g = guards(expectPatient, form); delete g.cmp; return g; },
+    detect: detect,
+    forms: function () { return Object.keys(FORMS); },
     dryRun: function (values, opts) { return run(values, opts, false); },
     commit: function (values, opts) { return run(values, opts, true); },
     clear: clear,
@@ -308,9 +330,9 @@
     // For the guide: the planned actions (with live fields), one at a time.
     plan: function (values, opts) {
       opts = opts || {};
-      var g = guards(opts.expectPatient);
-      if (!g.ok && !opts.force) return { guards: { ok: false, problems: g.problems }, acts: null };
-      return { guards: { ok: true, problems: [] }, acts: plan(g.cmp, values, opts) };
+      var g = guards(opts.expectPatient, opts.form);
+      if (!g.ok && !opts.force) return { guards: { ok: false, problems: g.problems, form: g.form }, acts: null };
+      return { guards: { ok: true, problems: [], form: g.form }, acts: plan(g.cmp, values, opts) };
     },
     apply: function (a) { applyAct(a); return verify(a); },
     mark: mark
