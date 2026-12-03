@@ -89,6 +89,10 @@
     if (text) toastTimer = setTimeout(() => { el.hidden = true; }, isError ? 12000 : 6000);
   }
 
+  // Hooks for the walkthrough (modules/tour/tour.js).
+  const hooks = { open: [], close: [], replay: [] };
+  const runHooks = (name) => hooks[name].forEach((fn) => { try { fn(); } catch (e) { console.warn("[WWP]", e); } });
+
   async function togglePanel(force) {
     const show = force ?? !isOpen();
     // WellSky sometimes rebuilds the page and drops our panel with it.
@@ -100,7 +104,8 @@
       await loadSettings();
       checkForUpdate();
       tabs.find((t) => t.id === state.activeTab)?.onShow?.();
-    }
+      runHooks("open");
+    } else runHooks("close");
   }
 
   // What modules get to work with.
@@ -235,7 +240,8 @@
         <select name="defaultFacility">${FACILITIES.map(([id, label]) => `<option value="${id}" ${id === (mine.facility ?? facilitySelect.value) ? "selected" : ""}>${label} (${id})</option>`).join("")}</select>
       </fieldset>
       <p class="settingsnote">Saved in this browser for your WellSky user name, so coworkers who share the computer keep their own.</p>
-      <button type="button" class="primary" data-act="settingsDone">Done</button>`;
+      <button type="button" class="primary" data-act="settingsDone">Done</button>
+      ${hooks.replay.length ? `<button type="button" data-act="replayTour">Replay the tour</button>` : ""}`;
     settingsEl.hidden = false;
   }
 
@@ -256,6 +262,7 @@
   });
   settingsEl.addEventListener("click", (e) => {
     if (e.target.closest("[data-act=settingsDone]")) toggleSettings(false);
+    if (e.target.closest("[data-act=replayTour]")) { toggleSettings(false); runHooks("replay"); }
   });
 
   // ------------------------------------------------------------------ //
@@ -343,5 +350,17 @@
     }
   });
 
-  window.WWP = { addTab };
+  window.WWP = {
+    addTab,
+    // For the walkthrough, which points at the dashboard's own controls.
+    ui: {
+      root,
+      isOpen,
+      getUser,
+      prefs: ctx.prefs,
+      onOpen: (fn) => hooks.open.push(fn),
+      onClose: (fn) => hooks.close.push(fn),
+      onReplay: (fn) => hooks.replay.push(fn),
+    },
+  };
 })();
