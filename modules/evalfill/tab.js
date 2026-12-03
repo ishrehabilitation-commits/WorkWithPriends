@@ -65,7 +65,7 @@
       <section class="ef-card" data-s="1">
         <h3>Read the Admit Packet</h3>
         <p class="ef-hint">With the patient's chart open in WellSky, press <b>Read admit packet</b>: it reads the chart's Admit Packet(s) from Document Storage.
-          Then open the <b>PT Initial Evaluation (E79)</b> in <b>Full Form View</b> for step 3.</p>
+          Then open the <b>PT Initial Evaluation (E79)</b> for step 3 (it switches to Full Form View for you).</p>
         <div class="ef-row">
           <button type="button" class="primary" data-a="read">Read admit packet</button>
           <label class="ef-file">or choose a PDF <input type="file" accept="application/pdf" multiple data-a="file"></label>
@@ -207,7 +207,7 @@
       $('.ef-details').open = !state.nameOk;
       stepTo(3);
       renderOptions();
-      setStatus(`${label}: ${x.items.length} value${x.items.length === 1 ? '' : 's'} found. Open the PT eval in Full Form View, then start.`);
+      setStatus(`${label}: ${x.items.length} value${x.items.length === 1 ? '' : 's'} found. Open the PT eval, then start.`);
     }
 
     function extractPages(pages, what) {

@@ -100,7 +100,7 @@ picker in the header applies to every tab.
   **documented** values in green, **inferred** ones in yellow, and **concerns**
   (packet info that contradicts itself or looks overstated) in red when that
   switch is on. It checks the packet's patient against the open chart. Open the
-  eval in **Full Form View** and pick a mode: **Guided steps** walks down the form
+  eval (it presses **Full Form View** for you if needed) and pick a mode: **Guided steps** walks down the form
   with a callout at each field (Accept, Skip, Back; Enter, arrow keys, Esc), and
   **Quick fill** fills every included empty field at once. Either way you press
   the start button. **Confident only** or **Confident + inferred** picks which
