@@ -249,16 +249,16 @@
 
     // ---------- open chart / add note (bridge.js in the page) ----------
     let opening = false;
-    document.addEventListener('wwp:cl:status', e => {
+    document.addEventListener('wwp:cl2:status', e => {
       try { const { msg, err } = JSON.parse(e.detail); if (opening && msg) { setStatus(msg, err); ctx.toast(msg, err); } } catch { /* not ours */ }
     });
     // Is bridge.js answering in the page? A WellSky page that was open before an update
     // doesn't have it, so ask the background to add it.
     const ping = (ms = 500) => new Promise(resolve => {
-      const on = () => { clearTimeout(t); document.removeEventListener('wwp:cl:pong', on); resolve(true); };
-      const t = setTimeout(() => { document.removeEventListener('wwp:cl:pong', on); resolve(false); }, ms);
-      document.addEventListener('wwp:cl:pong', on);
-      document.dispatchEvent(new CustomEvent('wwp:cl:ping'));
+      const on = () => { clearTimeout(t); document.removeEventListener('wwp:cl2:pong', on); resolve(true); };
+      const t = setTimeout(() => { document.removeEventListener('wwp:cl2:pong', on); resolve(false); }, ms);
+      document.addEventListener('wwp:cl2:pong', on);
+      document.dispatchEvent(new CustomEvent('wwp:cl2:ping'));
     });
     async function ensureBridge() {
       if (await ping()) return true;
@@ -279,15 +279,15 @@
       }
       setStatus(`${i.name}: opening…`);
       const done = new Promise(resolve => {
-        const t = setTimeout(() => { document.removeEventListener('wwp:cl:opened', on); resolve({ ok: false, error: 'WellSky took too long to open the chart. Try again.' }); }, 60000);
-        const on = e => { clearTimeout(t); document.removeEventListener('wwp:cl:opened', on); try { resolve(JSON.parse(e.detail)); } catch { resolve({ ok: false, error: 'No answer from WellSky.' }); } };
-        document.addEventListener('wwp:cl:opened', on);
+        const t = setTimeout(() => { document.removeEventListener('wwp:cl2:opened', on); resolve({ ok: false, error: 'WellSky took too long to open the chart. Try again.' }); }, 60000);
+        const on = e => { clearTimeout(t); document.removeEventListener('wwp:cl2:opened', on); try { resolve(JSON.parse(e.detail)); } catch { resolve({ ok: false, error: 'No answer from WellSky.' }); } };
+        document.addEventListener('wwp:cl2:opened', on);
       });
       ctx.hide();
       const f = CL.FORMS[state.list];
-      document.dispatchEvent(new CustomEvent('wwp:cl:open', { detail: JSON.stringify({
+      document.dispatchEvent(new CustomEvent('wwp:cl2:open', { detail: JSON.stringify({
         lv6: state.facility, account: acct, mrn: i.row.mrn || '', mode, disc: prefs.disc,
-        formCode: i.needsEval ? f.eval : f.daily, copySeq: mode === 'copy' ? i.lastDaily?.seq : null,
+        formCode: i.needsEval ? f.eval : f.daily, tag: i.needsEval ? 'ADM' : 'DLY', copySeq: mode === 'copy' ? i.lastDaily?.seq : null,
       }) }));
       done.then(res => {
         opening = false;
