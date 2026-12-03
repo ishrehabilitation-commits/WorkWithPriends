@@ -94,9 +94,9 @@ picker in the header applies to every tab.
   found, it stops and says what to click. **Copy missed notes** copies room,
   patient and missed days. Tests: `node --test modules/caseload/test/*.test.js`.
 - **Eval Fill**: fills the PT Initial Evaluation LTCH (E79) from the patient's
-  Admit Packet. Open the chart's **Document Storage** so the Admit Packet row(s)
-  show and press **Read admit packet** (every Admit Packet is read; the first one
-  with a value wins), or choose the PDF yourself. The tab lists what it found:
+  Admit Packet. With the chart open, press **Read admit packet**: it lists the
+  chart's Document Storage, opens every Admit Packet the way Document Storage
+  does (newest first; the first one with a value wins), or you can choose the PDF. The tab lists what it found:
   **documented** values in green, **inferred** ones in yellow, and **concerns**
   (packet info that contradicts itself or looks overstated) in red when that
   switch is on. It checks the packet's patient against the open chart. Open the

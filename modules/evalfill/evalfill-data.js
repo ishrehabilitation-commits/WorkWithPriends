@@ -58,7 +58,40 @@
     return { template: 'E79', patient, items, notes };
   }
 
-  const api = { linesFromItems, level, isConcern, included, summarize, nameMatches, mergeExtracts };
+  // ---------- Document Storage (from Jake's HAR) ----------
+  // HXHSCAN lists the chart's documents; the key is the MRN, right-aligned in 40 characters.
+  const docKey = mrn => ' '.repeat(25) + String(mrn).replace(/\D/g, '').padStart(15, '0');
+  function buildScanBody({ userId, token, lv6, account, mrn }) {
+    return JSON.stringify({ name: 'HXHSCAN', timeout: 90000, data: {
+      USERID: userId, PASSWD: token, REQFLG: 'R', REQMSTK: '', DOCKEYTYPE: 'MR', DOCGENKEY: docKey(mrn),
+      REQLOCAT: '', REQCATEGORY: '', REQTYPE: '', REQDESC: '', REQFROMDATE: 0, REQTODATE: 0,
+      REQMEDREC: Number(mrn), REQLEVEL6: Number(lv6), REQACCOUNT: Number(account), REQSUMMARY: 'N',
+      REQVIEWS: 0, REQUCL: userId, REQALLMRN: 'Y', RUNTYPE: 'A' } });
+  }
+  // WellSky's own access log entry for opening Document Storage, sent the same way the screen does.
+  const buildAuditBody = ({ userId, token, lv6, account }) => JSON.stringify({ name: 'HMHAUDLOG', timeout: 90000,
+    data: { USERID: userId, PASSWD: token, REQLV6: Number(lv6), REQACC: Number(account), REQAPP: 'Document Storage', REQOPTSEQ: 30 } });
+
+  // The response holds DOCINFO1..n (objects, or arrays of them). Admit Packets that aren't
+  // deleted, newest first.
+  function admitPackets(text) {
+    let res; try { res = typeof text === 'string' ? JSON.parse(text) : text; } catch (e) { return []; }
+    const docs = [];
+    for (const [k, v] of Object.entries(res || {})) {
+      if (!/^DOCINFO/i.test(k)) continue;
+      for (const d of [].concat(v)) if (d && typeof d === 'object') docs.push(d);
+    }
+    return docs
+      .filter(d => /^\s*admit\s*packet\s*$/i.test(d.DOCTYPEDESC || '') && /\.pdf$/i.test(d.DOCFILE || '') && !Number(d.DOCDELETEDATE || 0))
+      .map(d => ({ file: d.DOCFILE.trim(), desc: (d.DOCDESC || 'Admit Packet').trim(), date: String(d.DOCDATE || ''), time: String(d.DOCTIME || '') }))
+      .sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));
+  }
+  // Opening a document: EncodeJSONObject trades the session token + file name for a one-time
+  // token, then GetDocument?token= returns the PDF.
+  const buildEncodeBody = (token, file) => JSON.stringify({ sessionToken: token, option: 'View', filename: file });
+
+  const api = { linesFromItems, level, isConcern, included, summarize, nameMatches, mergeExtracts,
+    docKey, buildScanBody, buildAuditBody, admitPackets, buildEncodeBody };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WWPEvalFill = api;
 })(typeof self !== 'undefined' ? self : this);
