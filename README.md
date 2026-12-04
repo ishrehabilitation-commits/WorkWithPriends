@@ -197,7 +197,16 @@ the helper in `updater/` and reloads the extension. To ship an update, bump
   Schedule** run it with Alt+F8. It writes only columns A, C, F-K, M, N and P on
   1st Med, 2nd Med and AMU-Psych, matched by room in column B. When a room has a
   new patient it clears the old one's row first; at the end it clears A and C:P
-  (keeping B and formulas) for rooms nobody on the WellSky census is in. Team is
+  (keeping B and formulas) for rooms nobody on the WellSky census is in. Before
+  clearing anything it checks whether the outgoing patient just changed rooms:
+  name + admit date (first line of N; ages may differ by a birthday), or name +
+  age when either side has no admit date, must match exactly one census patient
+  and exactly one schedule row. If so, the row's typed-in cells (D, E, L, M, O,
+  N's later lines and anything WellSky left blank, keeping bold/italic/colour)
+  move to the patient's new row, swaps included, and the popup lists them under
+  **Moved rooms**. Duplicate names, a name with nothing else to confirm it, or a
+  new room that isn't on the schedule move nothing and are listed under **Check
+  these**; a row whose room is empty in WellSky is then left as it is. Team is
   written only for FMP patients (3) or when the PT/OT eval states it, and Group
   only when stated; otherwise those cells are left alone. A new eval order shows
   as Y. Rows with DIALYSIS ROOM in column D are never touched. With **Same
