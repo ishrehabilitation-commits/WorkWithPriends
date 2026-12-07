@@ -5,6 +5,9 @@
  * room, patient, whether today's note is written and by whom, assistant visit
  * count since the last PT/OT visit, and work days with no note. Star patients
  * to build your own workload. "+ Note" opens the chart's Notes and presses Add.
+ * A red missed day starts a note dated that day, offering to copy the last note
+ * before it. Copy skips refusal notes (days with no charges on the list). While a
+ * chart opens the dashboard moves beside WellSky instead of hiding, when it fits.
  * The census pull is shared with the Census tab (census/loader.js); notes come
  * from each patient's Notes list (HOHNOTE); logic is in caseload-data.js.
  */
@@ -14,7 +17,8 @@
   const { getSession, getUserId, json, loadCensus } = window.WWPWellSky;
   const NOTES_LOOKBACK_DAYS = 45;          // enough for the 30-day supervision rule
 
-  // Each patient's Notes list, a few at a time. onResult(acct, notes | null, error).
+  // Each patient's Notes list and charges, a few at a time. onResult(acct, notes | null, charges | null).
+  // Charges only decide which note Copy uses, so when they fail the notes still count.
   async function loadNotes(fac, accts, from, to, onResult, isCurrent) {
     const { token } = await getSession();
     const userId = await getUserId();
@@ -23,11 +27,17 @@
       while (queue.length && isCurrent()) {
         const account = queue.shift();
         try {
-          const res = await json('/Interactant/get/HOHNOTE', CL.buildNotesBody({ userId, token, facility: fac, account, from, to }));
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          onResult(account, CL.parseNotes(res.text));
+          const body = { userId, token, facility: fac, account, from, to };
+          const [nr, cr] = await Promise.all([
+            json('/Interactant/get/HOHNOTE', CL.buildNotesBody(body)),
+            json('/Interactant/get/HOHCCHG', CL.buildChargesBody(body)).catch(() => null),
+          ]);
+          if (!nr.ok) throw new Error(`HTTP ${nr.status}`);
+          let charges = null;
+          try { if (cr && cr.ok) charges = CL.parseCharges(cr.text); } catch { /* unknown: Copy skips nothing */ }
+          onResult(account, CL.parseNotes(nr.text), charges);
         } catch (e) {
-          onResult(account, null, e.message);
+          onResult(account, null, null);
         }
       }
     }));
@@ -37,10 +47,10 @@
 
   function init(view, ctx) {
     const { esc } = ctx;
-    const DEFAULTS = { disc: null, typePref: 'ltac', scope: 'all', team: '', lookback: 14, workload: {} };
+    const DEFAULTS = { disc: null, typePref: 'ltac', scope: 'all', team: '', lookback: 14, workload: {}, beside: true };
     const prefs = structuredClone(DEFAULTS);
     const state = { user: null, census: null, items: [], loaded: false, busy: false, facility: null, list: 'PT',
-      notes: new Map(), noteErrors: 0, gen: 0, notesBusy: false, sort: { key: 'room', dir: 1 }, filter: '' };
+      notes: new Map(), charges: new Map(), noteErrors: 0, gen: 0, notesBusy: false, sort: { key: 'room', dir: 1 }, filter: '' };
 
     view.classList.add('caseload');
     view.innerHTML = `
@@ -57,6 +67,7 @@
         <button type="button" data-a="clearWork">Clear workload</button>
         <button type="button" data-a="copyMissed" title="Copies room, patient and the days with no note">Copy missed notes</button>
         <label class="disch">Missed days, last <select name="lookback"><option>7</option><option>14</option><option>30</option></select> days</label>
+        <label class="disch" title="When a Notes, + Note, Copy or missed-day click opens the chart, keep this panel open beside WellSky instead of hiding it. Needs a wide enough window."><input type="checkbox" name="beside"> Stay open beside WellSky</label>
         <span class="cl-who"></span>
       </div>
       <p class="status" role="status"></p>
@@ -87,7 +98,7 @@
     function rebuild() {
       if (!state.census) return;
       state.items = CL.buildList(state.census.patients, state.list, state.notes,
-        { today: today(), lookbackDays: prefs.lookback, typePref: prefs.typePref });
+        { today: today(), lookbackDays: prefs.lookback, typePref: prefs.typePref, chargesByAcct: state.charges });
     }
 
     const FILTERS = {
@@ -134,7 +145,7 @@
 
     function missedCell(i) {
       if (!i.loaded || !i.missing.length) return '';
-      const shown = i.missing.slice(-5).map(d => `<span class="cl-day">${esc(CL.mmdd(d))}</span>`).join('');
+      const shown = i.missing.slice(-5).map(d => `<button type="button" class="cl-day" data-day="${d}" data-acct="${esc(i.acct)}" title="Start a note dated ${esc(CL.mmdd(d))}">${esc(CL.mmdd(d))}</button>`).join('');
       return `${i.missing.length > 5 ? `<span class="cl-more" title="${esc(i.missing.map(CL.mmdd).join(', '))}">+${i.missing.length - 5}</span>` : ''}${shown}`;
     }
 
@@ -189,6 +200,7 @@
       $('[name=scope]').value = prefs.scope;
       $('[name=team]').value = prefs.team;
       $('[name=lookback]').value = String(prefs.lookback);
+      $('[name=beside]').checked = prefs.beside !== false;
       const u = state.user;
       const detected = u && CL.disciplineFromText(u.bppid || u.userClass);
       $('.cl-who').textContent = u?.userId
@@ -214,7 +226,7 @@
         const list = state.list;
         const census = await loadCensus(fac, 1, setStatus);
         const gen = ++state.gen;
-        Object.assign(state, { census, notes: new Map(), noteErrors: 0, facility: fac, loaded: true, notesBusy: true });
+        Object.assign(state, { census, notes: new Map(), charges: new Map(), noteErrors: 0, facility: fac, loaded: true, notesBusy: true });
         // Patients who left drop off the workload.
         const here = new Set(census.patients.map(p => p.acct));
         const wl = prefs.workload[wlKey()] || [];
@@ -225,10 +237,11 @@
         const accts = census.patients.filter(p => CL.onList(p, list)).map(p => p.acct);
         let done = 0, pending = 0;
         setStatus(`Pulling notes 0/${accts.length}…`);
-        await loadNotes(fac, accts, CL.addDays(today(), -NOTES_LOOKBACK_DAYS), today(), (acct, notes) => {
+        await loadNotes(fac, accts, CL.addDays(today(), -NOTES_LOOKBACK_DAYS), today(), (acct, notes, charges) => {
           if (gen !== state.gen) return;
           done++;
           if (notes) state.notes.set(acct, notes); else state.noteErrors++;
+          if (charges) state.charges.set(acct, charges);
           setStatus(`Pulling notes ${done}/${accts.length}…`);
           if (!pending) pending = requestAnimationFrame(() => { pending = 0; rebuild(); render(); });
         }, () => gen === state.gen);
@@ -249,16 +262,16 @@
 
     // ---------- open chart / add note (bridge.js in the page) ----------
     let opening = false;
-    document.addEventListener('wwp:cl2:status', e => {
+    document.addEventListener('wwp:cl3:status', e => {
       try { const { msg, err } = JSON.parse(e.detail); if (opening && msg) { setStatus(msg, err); ctx.toast(msg, err); } } catch { /* not ours */ }
     });
     // Is bridge.js answering in the page? A WellSky page that was open before an update
     // doesn't have it, so ask the background to add it.
     const ping = (ms = 500) => new Promise(resolve => {
-      const on = () => { clearTimeout(t); document.removeEventListener('wwp:cl2:pong', on); resolve(true); };
-      const t = setTimeout(() => { document.removeEventListener('wwp:cl2:pong', on); resolve(false); }, ms);
-      document.addEventListener('wwp:cl2:pong', on);
-      document.dispatchEvent(new CustomEvent('wwp:cl2:ping'));
+      const on = () => { clearTimeout(t); document.removeEventListener('wwp:cl3:pong', on); resolve(true); };
+      const t = setTimeout(() => { document.removeEventListener('wwp:cl3:pong', on); resolve(false); }, ms);
+      document.addEventListener('wwp:cl3:pong', on);
+      document.dispatchEvent(new CustomEvent('wwp:cl3:ping'));
     });
     async function ensureBridge() {
       if (await ping()) return true;
@@ -266,8 +279,56 @@
       return ping(1000);
     }
 
-    // mode: 'open' (Notes only), 'add' (new note or eval), 'copy' (copy the last daily note)
-    async function openChart(acct, mode) {
+    // Beside WellSky instead of over it: WellSky's screen shrinks to the room left of the
+    // panel (bridge.js), and gets it back when the panel closes. Falls back to hiding the
+    // panel when the window is too narrow for both.
+    const MIN_WELLSKY = 760;
+    let docked = false;
+    const panelWidth = () => Math.ceil(view.closest('.panel')?.getBoundingClientRect().width || 780);
+    const dock = px => document.dispatchEvent(new CustomEvent('wwp:cl3:dock', { detail: JSON.stringify({ px }) }));
+    function makeRoom() {
+      if (prefs.beside !== false && window.innerWidth - panelWidth() >= MIN_WELLSKY) {
+        dock(panelWidth()); docked = true; return;
+      }
+      ctx.hide();
+    }
+    window.WWP?.ui?.onClose?.(() => { if (docked) { docked = false; dock(0); } });
+
+    // A missed day: copy the last charged note before it, or start a new one.
+    function dayMenu(btn) {
+      const acct = btn.dataset.acct, day = Number(btn.dataset.day);
+      const i = state.items.find(x => x.acct === acct);
+      if (!i) return;
+      closeMenu();
+      const { note, skipped } = CL.copySource(state.notes.get(acct), state.list,  day,
+        state.charges.has(acct) ? CL.chargedDates(state.charges.get(acct), state.list) : null);
+      if (!note) { openChart(acct, 'add', { noteDate: day }); return; }
+      const menu = document.createElement('div');
+      menu.className = 'cl-menu';
+      menu.setAttribute('role', 'dialog');
+      menu.innerHTML = `<b>${esc(i.name)}: note for ${esc(CL.mmdd(day))}</b>
+        <button type="button" data-m="copy">Copy the ${esc(CL.mmdd(note.date))} note${note.by ? ` (${esc(note.by)}${note.disc ? ', ' + esc(note.disc) : ''})` : ''}</button>
+        <button type="button" data-m="add">New note</button>
+        <button type="button" data-m="cancel" class="cl-link">Cancel</button>
+        ${skipped.length ? `<div class="cl-sub">Skipped ${esc(skipped.map(CL.mmdd).join(', '))}: no charges (refusal).</div>` : ''}
+        ${state.charges.has(acct) ? '' : `<div class="cl-sub">Charges didn't load, so refusal notes couldn't be skipped.</div>`}`;
+      menu.addEventListener('click', ev => {
+        const m = ev.target.closest('[data-m]')?.dataset.m;
+        if (!m) return;
+        closeMenu();
+        if (m === 'copy') openChart(acct, 'copy', { noteDate: day, copySeq: note.seq });
+        if (m === 'add') openChart(acct, 'add', { noteDate: day });
+      });
+      btn.closest('td').appendChild(menu);
+      const box = view.closest('.panel')?.getBoundingClientRect();
+      if (box && menu.getBoundingClientRect().bottom > box.bottom) menu.classList.add('up');
+      menu.querySelector('button').focus();
+    }
+    const closeMenu = () => view.querySelectorAll('.cl-menu').forEach(m => m.remove());
+
+    // mode: 'open' (Notes only), 'add' (new note or eval), 'copy' (copy a daily note)
+    // opt: { noteDate, copySeq } for a missed day; otherwise the note is for today.
+    async function openChart(acct, mode, opt = {}) {
       if (opening) return;
       const i = state.items.find(x => x.acct === acct);
       if (!i) return;
@@ -277,21 +338,24 @@
         setStatus("WellSky isn't answering the extension. Refresh the WellSky page (F5) and try again.", true);
         return;
       }
-      setStatus(`${i.name}: opening…`);
+      setStatus(`${i.name}: opening${opt.noteDate ? ` a note for ${CL.mmdd(opt.noteDate)}` : ''}…`);
       const done = new Promise(resolve => {
-        const t = setTimeout(() => { document.removeEventListener('wwp:cl2:opened', on); resolve({ ok: false, error: 'WellSky took too long to open the chart. Try again.' }); }, 60000);
-        const on = e => { clearTimeout(t); document.removeEventListener('wwp:cl2:opened', on); try { resolve(JSON.parse(e.detail)); } catch { resolve({ ok: false, error: 'No answer from WellSky.' }); } };
-        document.addEventListener('wwp:cl2:opened', on);
+        const t = setTimeout(() => { document.removeEventListener('wwp:cl3:opened', on); resolve({ ok: false, error: 'WellSky took too long to open the chart. Try again.' }); }, 60000);
+        const on = e => { clearTimeout(t); document.removeEventListener('wwp:cl3:opened', on); try { resolve(JSON.parse(e.detail)); } catch { resolve({ ok: false, error: 'No answer from WellSky.' }); } };
+        document.addEventListener('wwp:cl3:opened', on);
       });
-      ctx.hide();
+      makeRoom();
       const f = CL.FORMS[state.list];
-      document.dispatchEvent(new CustomEvent('wwp:cl2:open', { detail: JSON.stringify({
+      // A missed day is always a daily note, even for a patient whose eval is due.
+      const isEval = i.needsEval && !opt.noteDate;
+      document.dispatchEvent(new CustomEvent('wwp:cl3:open', { detail: JSON.stringify({
         lv6: state.facility, account: acct, mrn: i.row.mrn || '', mode, disc: prefs.disc,
-        formCode: i.needsEval ? f.eval : f.daily, tag: i.needsEval ? 'ADM' : 'DLY', copySeq: mode === 'copy' ? i.lastDaily?.seq : null,
+        formCode: isEval ? f.eval : f.daily, tag: isEval ? 'ADM' : 'DLY',
+        copySeq: mode === 'copy' ? (opt.copySeq ?? i.lastDaily?.seq) : null, noteDate: opt.noteDate || null,
       }) }));
       done.then(res => {
         opening = false;
-        if (!res.ok) { setStatus(res.error, true); ctx.toast(res.error, true); ctx.show(); return; }
+        if (!res.ok) { setStatus(res.error, true); ctx.toast(res.error, true); if (!docked) ctx.show(); return; }
         const msg = res.error || `${i.name}: ${res.message || 'Notes are open.'}`;
         setStatus(msg); ctx.toast(msg, !!res.error);
       });
@@ -309,12 +373,16 @@
         if (list !== state.list) { state.list = list; state.items = []; state.loaded = false; syncControls(); render(); refresh(); }
       }
       if (n === 'typePref' || n === 'scope' || n === 'team') { prefs[n] = e.target.value; save(); rebuild(); render(); }
+      if (n === 'beside') { prefs.beside = e.target.checked; save(); if (!prefs.beside && docked) { docked = false; dock(0); } }
       if (n === 'lookback') { prefs.lookback = Number(e.target.value) || 14; save(); rebuild(); render(); }
     });
     const tileKey = e => { const t = e.target.closest('.cl-stat'); if (t) { state.filter = state.filter === t.dataset.f ? '' : t.dataset.f; render(); } return t; };
+    view.addEventListener('keydown', e => { if (e.key === 'Escape' && view.querySelector('.cl-menu')) closeMenu(); });
     view.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.closest?.('.cl-stat')) { e.preventDefault(); tileKey(e); } });
     view.addEventListener('click', async e => {
       if (tileKey(e)) return;
+      const day = e.target.closest('[data-day]'); if (day) { dayMenu(day); return; }
+      if (!e.target.closest('.cl-menu')) closeMenu();
       const th = e.target.closest('.cl-list th[data-key]');
       if (th) { const k = th.dataset.key; state.sort = { key: k, dir: state.sort.key === k ? -state.sort.dir : 1 }; render(); return; }
       const star = e.target.closest('[data-star]');

@@ -126,6 +126,44 @@
       .sort((a, b) => b.date - a.date || b.time - a.time);
   }
 
+  /* ---------- WellSky: a patient's charges (HOHCCHG, the same pull as the IRF minutes tab) ---------- */
+  function buildChargesBody({ userId, token, facility, account, from, to }) {
+    return JSON.stringify({
+      name: 'HOHCCHG', timeout: 90000,
+      data: { USERID: userId, PASSWD: token, REQLV6: Number(facility), REQACC: Number(account), REQDLT: 'N',
+        REQFDT: String(from), REQTDT: String(to), REQIDX: '', REQPRC: '', REQPHY: '' },
+    });
+  }
+  // Therapy charges only ("PT ...", "OT ...", "ST ..."): { date, list, qty, desc }
+  function parseCharges(text) {
+    const j = typeof text === 'string' ? JSON.parse(text) : text;
+    if (j.RTRNCD) throw new Error('HOHCCHG error: ' + j.RTRNCD);
+    return asArray(j.RECLIST).map(c => {
+      const desc = String(c.CHRGDESC || '').trim();
+      const m = /^(PT|OT|ST)\b/.exec(desc);
+      return { date: Number(c.CHRGDATE), list: m ? m[1] : '', qty: Number(c.CHRGQTY) || 0, desc };
+    }).filter(c => c.list && c.date);
+  }
+  // Dates that have at least one charge on this list (a refusal note has none).
+  const chargedDates = (charges, list) => new Set((charges || []).filter(c => c.list === list && c.qty > 0).map(c => c.date));
+
+  /**
+   * The note to copy for a new note dated `before`: the newest daily note (tag DLY) of this
+   * list dated before it, skipping days with no charges (refusals). charged = chargedDates(...),
+   * or null when charges couldn't load (then nothing is skipped).
+   * -> { note, skipped: [dates passed over for having no charges] }
+   */
+  function copySource(notes, list, before, charged) {
+    const skipped = [];
+    const newestFirst = [...(notes || [])].sort((a, b) => b.date - a.date || (b.time || 0) - (a.time || 0));
+    for (const n of newestFirst) {
+      if (n.list !== list || n.tag !== 'DLY' || !n.seq || n.date >= before) continue;
+      if (charged && !charged.has(n.date)) { if (!skipped.includes(n.date)) skipped.push(n.date); continue; }
+      return { note: n, skipped };
+    }
+    return { note: null, skipped };
+  }
+
   const needsEval = (row, list) => !!(row[list]?.order && row[list].order.active && !row[list].evalDate);
   // On the list: picked up on caseload, or ordered and not evaluated yet. "?" (pickup
   // unknown) counts too, so nobody falls off because a lookup failed.
@@ -136,7 +174,7 @@
   /**
    * One patient's status on a list.
    *   notes  this patient's notes (parseNotes), any discipline; only this list's are used
-   *   opts   { today: ymd, lookbackDays }
+   *   opts   { today: ymd, lookbackDays, charges } (charges: parseCharges result, or null if unknown)
    */
   function patientStatus(row, list, notes, opts) {
     const today = opts.today, x = row[list] || {};
@@ -156,8 +194,8 @@
       writtenBy: [...new Set(todays.map(e => e.by ? `${e.by}${e.disc ? ' (' + e.disc + ')' : ''}` : '').filter(Boolean))],
       todayForms: todays.map(e => e.form),
       lastNote: events.length ? events[events.length - 1] : null,
-      // Newest daily note, for Copy.
-      lastDaily: [...events].reverse().find(e => e.tag === 'DLY' && e.seq) || null,
+      // Newest daily note with charges (not a refusal), for Copy.
+      lastDaily: copySource(notes, list, addDays(today, 1), opts.charges ? chargedDates(opts.charges, list) : null).note,
       missing: [],
       workDay: isWorkDay(today),
     };
@@ -196,11 +234,12 @@
 
   // The rows for one list, filtered by patient type.
   // notesByAcct: Map(acct -> parseNotes result); a patient missing from it hasn't loaded yet.
+  // opts.chargesByAcct: Map(acct -> parseCharges result); missing = unknown, nothing skipped.
   function buildList(patients, list, notesByAcct, opts) {
     return (patients || [])
       .filter(r => onList(r, list) && typeMatch(r, opts.typePref))
       .map(r => ({ row: r, acct: r.acct, room: r.room, name: r.name, loaded: !!notesByAcct?.has(r.acct),
-        ...patientStatus(r, list, notesByAcct?.get(r.acct), opts) }));
+        ...patientStatus(r, list, notesByAcct?.get(r.acct), { ...opts, charges: opts.chargesByAcct?.get(r.acct) || null }) }));
   }
 
   // "101A  Doe, Jane: 12/1, 12/2" lines for the copy button.
@@ -211,7 +250,7 @@
   const api = {
     LISTS, LIST_LABEL, USER_DISCIPLINES, FORMS, SUPERVISION,
     disciplineFromText, listFor, ymd, addDays, daysBetween, mmdd, easter, holidays, holidayName, isWorkDay,
-    buildNotesBody, parseNotes,
+    buildNotesBody, parseNotes, buildChargesBody, parseCharges, chargedDates, copySource,
     needsEval, onList, typeMatch, patientStatus, buildList, missingText,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

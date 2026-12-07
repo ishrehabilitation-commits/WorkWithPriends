@@ -90,7 +90,15 @@ picker in the header applies to every tab.
   **+ Note** / **+ Eval** opens the chart's Notes, uses Add > **Add Note
   Template**, picks the form and your discipline (Physical Therapy Note - LTCH [E50] / eval E79, OT
   L84 / E81, SLP Daily Session Note S90 / S80) and presses Open. **Copy m/d**
-  selects the last daily note and presses WellSky's Copy. If a step isn't
+  selects the last daily note with charges (refusal notes, with no charges on
+  that list in HOHCCHG, are skipped) and presses WellSky's Copy. Click a red
+  missed day to start a note dated that day: if there's an earlier charged
+  daily note it offers **Copy** that note or **New note**, otherwise it opens a
+  new one. Add sets the Date in Add Note Template; Copy sets it when WellSky's
+  picker has a date field, and otherwise reminds you to change it before saving.
+  With **Stay open beside WellSky** (on by default) the panel stays open and
+  WellSky's screen shrinks to the room beside it while a chart opens; on a
+  window too narrow for both, the panel hides as before. If a step isn't
   found, it stops and says what to click. **Copy missed notes** copies room,
   patient and missed days. Tests: `node --test modules/caseload/test/*.test.js`.
 - **Eval Fill**: fills the PT (E79) or OT (E81) Initial Evaluation LTCH from the patient's

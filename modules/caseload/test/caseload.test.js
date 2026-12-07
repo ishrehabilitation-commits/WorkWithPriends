@@ -118,3 +118,31 @@ test('needs eval: no missed days, flagged; buildList filters by type', () => {
   assert.deepEqual(both.find(i => i.acct === '2').missing, []);
   assert.equal(CL.missingText(both), '');
 });
+
+test('parseCharges keeps therapy charges by list and date', () => {
+  const ch = CL.parseCharges({ RECLIST: [
+    { CHRGDESC: 'PT THER EXERCISE 15 MIN', CHRGDATE: '20261130', CHRGQTY: '2' },
+    { CHRGDESC: 'OT SELF CARE', CHRGDATE: '20261130', CHRGQTY: '1' },
+    { CHRGDESC: 'CBC', CHRGDATE: '20261130', CHRGQTY: '1' },
+  ] });
+  assert.deepEqual(ch.map(c => [c.list, c.date, c.qty]), [['PT', 20261130, 2], ['OT', 20261130, 1]]);
+  assert.deepEqual([...CL.chargedDates(ch, 'PT')], [20261130]);
+  assert.deepEqual(CL.parseCharges({ RECLIST: { CHRGDESC: 'ST TX', CHRGDATE: '20261201', CHRGQTY: '1' } }).map(c => c.list), ['ST']);
+});
+
+test('copySource skips refusal notes (no charges) and notes on or after the target date', () => {
+  const n = (seq, date, tag = 'DLY', list = 'PT') => ({ seq, date, time: 900, list, tag, disc: 'PTA' });
+  const notes = [n(1, 20261125), n(2, 20261130), n(3, 20261201), n(4, 20261203), n(5, 20261124, 'ADM'), n(6, 20261202, 'DLY', 'OT')];
+  const charged = new Set([20261125, 20261130, 20261203]);           // 12/1 was a refusal
+  // A note for 12/2: 12/1 has no charges, so the 11/30 note is the one to copy.
+  assert.deepEqual(CL.copySource(notes, 'PT', 20261202, charged), { note: notes[1], skipped: [20261201] });
+  // Charges unknown: nothing is skipped.
+  assert.equal(CL.copySource(notes, 'PT', 20261202, null).note.seq, 3);
+  // Nothing before 11/25 but an eval.
+  assert.equal(CL.copySource(notes, 'PT', 20261125, charged).note, null);
+  // lastDaily (the Copy button) skips refusals too.
+  const r = row('1', '101A', 'LTCH', { caseload: 'Yes', evalDate: 20261124 });
+  const s = CL.patientStatus(r, 'PT', notes, { today: 20261204, lookbackDays: 14,
+    charges: [{ list: 'PT', date: 20261130, qty: 1 }] });
+  assert.equal(s.lastDaily.seq, 2);
+});
