@@ -50,7 +50,7 @@
     const DEFAULTS = { disc: null, typePref: 'ltac', scope: 'all', team: '', lookback: 14, workload: {}, beside: true };
     const prefs = structuredClone(DEFAULTS);
     const state = { user: null, census: null, items: [], loaded: false, busy: false, facility: null, list: 'PT',
-      notes: new Map(), charges: new Map(), noteErrors: 0, gen: 0, notesBusy: false, sort: { key: 'room', dir: 1 }, filter: '' };
+      notes: new Map(), charges: new Map(), noteErrors: 0, gen: 0, expanded: new Set(), notesBusy: false, sort: { key: 'room', dir: 1 }, filter: '' };
 
     view.classList.add('caseload');
     view.innerHTML = `
@@ -77,7 +77,7 @@
           <thead><tr>
             <th class="cl-star" title="On my workload">★</th>
             <th data-key="room">Room</th><th data-key="name">Patient</th>
-            <th data-key="today">Today</th><th data-key="visit" class="cl-visithd">Visit</th>
+            <th data-key="today">Today</th><th data-key="visit" class="cl-visithd" title="Assistant visit number since the last therapist visit">Visit</th>
             <th data-key="missed">No note</th><th></th>
           </tr></thead>
           <tbody><tr><td colspan="7" class="cl-empty">Refresh to load your caseload.</td></tr></tbody>
@@ -94,6 +94,8 @@
     const workload = () => new Set(prefs.workload[wlKey()] || []);
     const save = () => ctx.prefs.set('caseload', prefs);
     const assistantLabel = { PT: 'PTA', OT: 'COTA', ST: 'SLPA' };
+    // "SICU00113A" -> "113A": the last four characters are the room and bed.
+    const shortRoom = r => String(r || '').trim().slice(-4);
 
     function rebuild() {
       if (!state.census) return;
@@ -121,32 +123,40 @@
     }
 
     function todayCell(i) {
+      const f = CL.FORMS[state.list];
+      const acct = esc(i.acct);
       if (i.needsEval) {
         const o = i.row[state.list].order;
-        return `<span class="cl-tag need">Needs eval</span>${o ? `<div class="cl-sub" title="${esc(o.text)}">Ordered ${esc(CL.mmdd(o.date))}</div>` : ''}`;
+        return `<span class="cl-tag need"${o ? ` title="${esc(`Ordered ${CL.mmdd(o.date)}: ${o.text || ''}`)}"` : ''}>Needs eval</span>`
+          + `<span class="cl-acts"><button type="button" class="cl-ico" data-add="${acct}" title="Open a new ${esc(f.evalName)}">+ Eval</button></span>`;
       }
-      if (!i.loaded) return '<span class="cl-muted">Loading notes…</span>';
-      if (i.written) return `<span class="cl-tag ok" title="${esc(i.todayForms.join(', '))}">✓ Written</span><div class="cl-sub">${esc(i.writtenBy.join(', ') || '?')}</div>`;
-      if (!i.workDay) return `<span class="cl-muted">${esc(CL.holidayName(today()) || 'Weekend')}</span>`;
-      const last = i.lastNote ? `Last ${CL.mmdd(i.lastNote.date)}${i.lastNote.by ? ' · ' + i.lastNote.by : ''}${i.lastNote.disc ? ' (' + i.lastNote.disc + ')' : ''}` : '';
-      return `<span class="cl-tag todo">Not yet</span><div class="cl-sub">${esc(last)}</div>`;
+      if (!i.loaded) return '<span class="cl-muted">Loading…</span>';
+      // Who wrote it and the form are in the tooltip, to keep rows one line.
+      if (i.written) return `<span class="cl-tag ok" title="${esc([...i.writtenBy, ...i.todayForms].join(' · '))}">✓ Written</span>`;
+      const tag = i.workDay ? '<span class="cl-tag todo">Not yet</span>' : `<span class="cl-muted">${esc(CL.holidayName(today()) || 'Weekend')}</span>`;
+      const copy = i.lastDaily ? `<button type="button" class="cl-ico" data-copy="${acct}" title="Copy the ${esc(CL.mmdd(i.lastDaily.date))} note (${esc(i.lastDaily.by)}) into a new note for today">⧉ ${esc(CL.mmdd(i.lastDaily.date))}</button>` : '';
+      return `${tag}<span class="cl-acts">${copy}<button type="button" class="cl-ico" data-add="${acct}" title="Open a new ${esc(f.dailyName)}">+ New</button></span>`;
     }
 
     function visitCell(i) {
       const s = i.supervision;
       if (!s || state.list === 'ST' || !i.loaded) return '';
-      const asst = assistantLabel[state.list];
-      const label = s.todayVisit === 0 ? `${state.list} visit` : `${asst} visit ${s.todayVisit}`;
+      // Just the assistant visit number (the header says "PTA visit"); a therapist visit today shows "PT".
       const tip = `Last ${state.list} visit ${CL.mmdd(s.lastTherapist)} (${s.daysSince} days ago), ${s.visitsSince} visit(s) since.`
-        + (s.rule ? ` ${state.list} must make visit ${s.rule.visits} and see the patient by ${CL.mmdd(s.dueBy)}.` : '');
-      const flag = s.level === 'overdue' ? `<span class="cl-tag need">${state.list} overdue</span>` : s.level === 'due' ? `<span class="cl-tag due">${state.list} due</span>` : '';
-      return `<div title="${esc(tip)}">${esc(label)} ${flag}</div><div class="cl-sub">${esc(state.list)} ${esc(CL.mmdd(s.lastTherapist))} · ${esc(s.daysSince)}d</div>`;
+        + (s.rule ? ` ${state.list} must make visit ${s.rule.visits} and see the patient by ${CL.mmdd(s.dueBy)}.` : '')
+        + (s.level === 'overdue' ? ` ${state.list} visit overdue.` : s.level === 'due' ? ` ${state.list} visit due.` : '');
+      const label = s.todayVisit === 0 ? state.list : String(s.todayVisit);
+      return `<span class="cl-vnum${s.level ? ' ' + s.level : ''}" title="${esc(tip)}">${esc(label)}</span>`;
     }
 
     function missedCell(i) {
       if (!i.loaded || !i.missing.length) return '';
-      const shown = i.missing.slice(-5).map(d => `<button type="button" class="cl-day" data-day="${d}" data-acct="${esc(i.acct)}" title="Start a note dated ${esc(CL.mmdd(d))}">${esc(CL.mmdd(d))}</button>`).join('');
-      return `${i.missing.length > 5 ? `<span class="cl-more" title="${esc(i.missing.map(CL.mmdd).join(', '))}">+${i.missing.length - 5}</span>` : ''}${shown}`;
+      // A bold count; click it to show each day, and click a day to write or copy a note for it.
+      const open = state.expanded.has(i.acct);
+      const count = `<button type="button" class="cl-count" data-expand="${esc(i.acct)}" aria-expanded="${open}" title="${esc(i.missing.map(CL.mmdd).join(', '))}${open ? '' : ' (click to show the days)'}">${i.missing.length}</button>`;
+      if (!open) return count;
+      const days = i.missing.map(d => `<button type="button" class="cl-day" data-day="${d}" data-acct="${esc(i.acct)}" title="Start a note dated ${esc(CL.mmdd(d))}">${esc(CL.mmdd(d))}</button>`).join('');
+      return `${count}<div class="cl-days">${days}</div>`;
     }
 
     function render() {
@@ -156,6 +166,7 @@
       const scoped = prefs.scope === 'mine' ? mine : items;
       ctx.setCount(scoped.filter(i => (FILTERS.notyet(i) || i.needsEval)).length);
       $('.cl-visithd').hidden = state.list === 'ST';
+      $('.cl-visithd').textContent = `${assistantLabel[state.list] || ''} visit`;
       if (!state.loaded) return;
 
       const tiles = [
@@ -173,17 +184,14 @@
       $('.cl-list tbody').innerHTML = rows.map(i => {
         const cls = i.needsEval ? 'need' : i.written ? 'ok' : i.missing.length ? 'miss' : '';
         const team = i.row.team ? `<span class="cl-team" title="Team ${esc(i.row.team)}">T${esc(i.row.team)}</span>` : '';
-        const ev = i.row[state.list].evalDate;
         return `<tr class="${cls}">
           <td class="cl-star"><button type="button" data-star="${esc(i.acct)}" aria-pressed="${wl.has(i.acct)}" title="${wl.has(i.acct) ? 'Remove from' : 'Add to'} my workload">${wl.has(i.acct) ? '★' : '☆'}</button></td>
-          <td class="cl-room">${esc(i.room || '—')}</td>
-          <td><div class="cl-name">${esc(i.name)}</div><div class="cl-sub"><span class="cl-type t-${esc(i.row.type)}">${esc(WS.TYPE_LABEL[i.row.type])}</span> ${team}${ev ? ` Eval ${esc(CL.mmdd(ev))}` : ''}</div></td>
+          <td class="cl-room" title="${esc(i.room)}">${esc(shortRoom(i.room) || '—')}</td>
+          <td class="cl-pt"><span class="cl-name">${esc(i.name)}</span> <span class="cl-type t-${esc(i.row.type)}">${esc(WS.TYPE_LABEL[i.row.type])}</span>${team ? ' ' + team : ''}</td>
           <td>${todayCell(i)}</td>
           <td class="cl-visit"${state.list === 'ST' ? ' hidden' : ''}>${visitCell(i)}</td>
           <td class="cl-missed">${missedCell(i)}</td>
-          <td class="cl-act">${i.lastDaily && !i.needsEval ? `<button type="button" data-copy="${esc(i.acct)}" title="Copy the ${esc(CL.mmdd(i.lastDaily.date))} note (${esc(i.lastDaily.by)}) into a new note for now, like WellSky's Copy">Copy ${esc(CL.mmdd(i.lastDaily.date))}</button>` : ''}
-            <button type="button" data-add="${esc(i.acct)}" title="Open a new ${esc(i.needsEval ? CL.FORMS[state.list].evalName : CL.FORMS[state.list].dailyName)}">${i.needsEval ? '+ Eval' : '+ Note'}</button>
-            <button type="button" class="cl-link" data-open="${esc(i.acct)}" title="Open the chart's Notes">Notes</button></td>
+          <td class="cl-act"><button type="button" class="cl-link" data-open="${esc(i.acct)}" title="Open the chart's Notes">Notes</button></td>
         </tr>`;
       }).join('') || `<tr><td colspan="7" class="cl-empty">${prefs.scope === 'mine' && !mine.length
         ? 'Your workload is empty. Switch Show to "Everyone on the list" and tap ☆ to add patients.'
@@ -382,6 +390,8 @@
     view.addEventListener('click', async e => {
       if (tileKey(e)) return;
       const day = e.target.closest('[data-day]'); if (day) { dayMenu(day); return; }
+      const ex = e.target.closest('[data-expand]');
+      if (ex) { const a = ex.dataset.expand; state.expanded.has(a) ? state.expanded.delete(a) : state.expanded.add(a); closeMenu(); render(); return; }
       if (!e.target.closest('.cl-menu')) closeMenu();
       const th = e.target.closest('.cl-list th[data-key]');
       if (th) { const k = th.dataset.key; state.sort = { key: k, dir: state.sort.key === k ? -state.sort.dir : 1 }; render(); return; }

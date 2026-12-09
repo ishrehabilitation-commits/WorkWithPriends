@@ -328,7 +328,7 @@ td.tot { font-weight: 600; border-left: 1px solid var(--line); }
 .caseload th[data-key] { cursor: pointer; }
 .caseload th[data-sorted="asc"]::after { content: " ▲"; }
 .caseload th[data-sorted="desc"]::after { content: " ▼"; }
-.caseload td { width: auto; text-align: left; vertical-align: top; padding: 3px 6px; }
+.caseload td { width: auto; text-align: left; vertical-align: middle; padding: 3px 6px; }
 .caseload td[hidden], .caseload th[hidden] { display: none; }
 .caseload tr.ok td:first-child { box-shadow: inset 3px 0 var(--met); }
 .caseload tr.miss td:first-child { box-shadow: inset 3px 0 var(--behind); }
@@ -362,6 +362,16 @@ td.tot { font-weight: 600; border-left: 1px solid var(--line); }
 .caseload .cl-menu button:hover { background: var(--chrome); color: #fff; }
 .caseload .cl-menu .cl-link { border-color: transparent; text-decoration: underline; }
 .caseload .cl-menu .cl-sub { white-space: normal; }
+.caseload .cl-pt { white-space: nowrap; }
+.caseload .cl-acts { display: inline-flex; gap: 3px; margin-left: 6px; vertical-align: middle; }
+.caseload .cl-ico { padding: 0 5px; border: 1px solid #b9c6d3; border-radius: 3px; background: #fff; color: var(--chrome); font-size: 11px; line-height: 16px; white-space: nowrap; }
+.caseload .cl-ico:hover, .caseload .cl-ico:focus-visible { border-color: var(--chrome); background: var(--chrome); color: #fff; }
+.caseload .cl-vnum { display: inline-block; min-width: 22px; padding: 0 4px; border-radius: 3px; font-weight: 600; text-align: center; }
+.caseload .cl-vnum.due { background: #fdf3e2; color: var(--behind); }
+.caseload .cl-vnum.overdue { background: var(--flag); color: var(--short); }
+.caseload .cl-count { min-width: 22px; padding: 0 5px; border: 0; border-radius: 3px; background: var(--flag); color: var(--short); font-size: 12px; font-weight: 700; line-height: 18px; }
+.caseload .cl-count:hover, .caseload .cl-count[aria-expanded="true"] { background: var(--short); color: #fff; }
+.caseload .cl-days { margin-top: 3px; }
 .caseload .cl-more { margin-right: 3px; font-size: 11px; color: var(--short); font-weight: 600; }
 .caseload .cl-act { white-space: nowrap; text-align: right; }
 .caseload .cl-act button { margin-left: 3px; padding: 1px 7px; border: 1px solid var(--chrome); border-radius: 3px; background: #fff; color: var(--chrome); font-size: 11px; }
