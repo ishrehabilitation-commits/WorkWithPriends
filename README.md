@@ -87,9 +87,14 @@ picker in the header applies to every tab.
   note date and discipline are the ones WellSky shows. Tap ☆ to add a patient
   to your workload and switch **Show** to **My workload**; **Add shown to
   workload** plus the **Team** filter make it quick to build a team's list.
-  **+ Note** / **+ Eval** opens the chart's Notes, uses Add > **Add Note
+  Rows are kept to one line: the room shows its last four characters (113A),
+  who wrote today's note is in the tooltip, **PTA visit** (or COTA) is just the
+  number (orange when the PT visit is due, red when overdue), and **No note** is
+  a bold count that expands to the days. When today's note isn't written,
+  **Today** holds the small **⧉ m/d** (copy) and **+ New** buttons.
+  **+ New** / **+ Eval** opens the chart's Notes, uses Add > **Add Note
   Template**, picks the form and your discipline (Physical Therapy Note - LTCH [E50] / eval E79, OT
-  L84 / E81, SLP Daily Session Note S90 / S80) and presses Open. **Copy m/d**
+  L84 / E81, SLP Daily Session Note S90 / S80) and presses Open. **⧉ m/d**
   selects the last daily note with charges (refusal notes, with no charges on
   that list in HOHCCHG, are skipped) and presses WellSky's Copy. Click a red
   missed day to start a note dated that day: if there's an earlier charged
