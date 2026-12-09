@@ -146,3 +146,13 @@ test('copySource skips refusal notes (no charges) and notes on or after the targ
     charges: [{ list: 'PT', date: 20261130, qty: 1 }] });
   assert.equal(s.lastDaily.seq, 2);
 });
+
+test('writer: WellSky username when there is one, else the name in parentheses', () => {
+  assert.equal(CL.writer({ byId: 'jkelley', by: 'Kelley, Jacob' }), 'JKELLEY');
+  assert.equal(CL.writer({ byId: '', by: 'Kelley, Jacob' }), '(Kelley, Jacob)');
+  assert.equal(CL.writer({ byId: '12345', by: 'Kelley, Jacob' }), '(Kelley, Jacob)');
+  const r = row('1', '101A', 'LTCH', { caseload: 'Yes', evalDate: 20261120 });
+  const s = CL.patientStatus(r, 'PT', [{ seq: 1, date: 20261202, list: 'PT', tag: 'DLY', disc: 'PTA', by: 'Assist, B', byId: 'BASSIST' }],
+    { today: 20261202, lookbackDays: 14 });
+  assert.deepEqual(s.writers, ['BASSIST']);
+});

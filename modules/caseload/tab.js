@@ -132,7 +132,8 @@
       }
       if (!i.loaded) return '<span class="cl-muted">Loading…</span>';
       // Who wrote it and the form are in the tooltip, to keep rows one line.
-      if (i.written) return `<span class="cl-tag ok" title="${esc([...i.writtenBy, ...i.todayForms].join(' · '))}">✓ Written</span>`;
+      if (i.written) return `<span class="cl-tag ok" title="${esc([...i.writtenBy, ...i.todayForms].join(' · '))}">✓ Written</span>`
+        + (i.writers.length ? ` <span class="cl-by">${esc(i.writers.join(', '))}</span>` : '');
       const tag = i.workDay ? '<span class="cl-tag todo">Not yet</span>' : `<span class="cl-muted">${esc(CL.holidayName(today()) || 'Weekend')}</span>`;
       const copy = i.lastDaily ? `<button type="button" class="cl-ico" data-copy="${acct}" title="Copy the ${esc(CL.mmdd(i.lastDaily.date))} note (${esc(i.lastDaily.by)}) into a new note for today">⧉ ${esc(CL.mmdd(i.lastDaily.date))}</button>` : '';
       return `${tag}<span class="cl-acts">${copy}<button type="button" class="cl-ico" data-add="${acct}" title="Open a new ${esc(f.dailyName)}">+ New</button></span>`;
@@ -224,6 +225,59 @@
       syncControls();
     }
 
+    // Notes for everyone on the list (any type, so switching LTAC/IRF needs no reload).
+    // quiet: a background re-pull (the list stays as it is until each patient's notes come in).
+    async function pullNotes(gen, quiet) {
+      const { census, facility: fac, list } = state;
+      const accts = census.patients.filter(p => CL.onList(p, list)).map(p => p.acct);
+      let done = 0, pending = 0, errors = 0;
+      if (!quiet) setStatus(`Pulling notes 0/${accts.length}…`);
+      await loadNotes(fac, accts, CL.addDays(today(), -NOTES_LOOKBACK_DAYS), today(), (acct, notes, charges) => {
+        if (gen !== state.gen) return;
+        done++;
+        if (notes) state.notes.set(acct, notes); else errors++;
+        if (charges) state.charges.set(acct, charges);
+        if (!quiet) setStatus(`Pulling notes ${done}/${accts.length}…`);
+        if (!pending) pending = requestAnimationFrame(() => { pending = 0; rebuild(); render(); });
+      }, () => gen === state.gen);
+      if (gen !== state.gen) return;
+      state.noteErrors = errors;
+      state.notesBusy = false;
+      state.notesAt = Date.now();
+      rebuild();
+      render();
+      const warn = [...census.warnings, ...(errors ? [`notes couldn't load for ${errors} patient(s)`] : [])];
+      const at = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      setStatus(`Updated ${at}${warn.length ? ' · ' + warn.join('; ') : ''}`, warn.length > 0);
+    }
+
+    // Someone else may have written a note since the list loaded (their screen and yours
+    // don't share anything), so notes are pulled again when they're a few minutes old:
+    // on opening the panel, every few minutes while it's open, and for the one patient
+    // right before a note is started.
+    const STALE_MS = 3 * 60000;
+    async function freshen() {
+      if (!state.loaded || state.busy || state.notesBusy || opening || !state.census) return;
+      if (Date.now() - (state.notesAt || 0) < STALE_MS) return;
+      if (state.facility !== ctx.facility()) return;
+      state.notesBusy = true;
+      try { await pullNotes(state.gen, true); } catch { /* the next try will do */ } finally { state.notesBusy = false; }
+    }
+    setInterval(() => { if (!view.hidden && window.WWP?.ui?.isOpen?.() && !document.hidden) freshen(); }, 60000);
+
+    // One patient's notes, now. -> true when they loaded.
+    async function freshenOne(acct) {
+      let ok = false;
+      await loadNotes(state.facility, [acct], CL.addDays(today(), -NOTES_LOOKBACK_DAYS), today(), (a, notes, charges) => {
+        if (!notes) return;
+        ok = true;
+        state.notes.set(a, notes);
+        if (charges) state.charges.set(a, charges);
+      }, () => true);
+      if (ok) { rebuild(); render(); }
+      return ok;
+    }
+
     async function refresh() {
       if (state.busy) return;
       state.busy = true;
@@ -241,25 +295,7 @@
         if (wl.some(a => !here.has(a))) { prefs.workload[wlKey()] = wl.filter(a => here.has(a)); save(); }
         rebuild();
         render();
-        // Notes for everyone on the list (any type, so switching LTAC/IRF needs no reload).
-        const accts = census.patients.filter(p => CL.onList(p, list)).map(p => p.acct);
-        let done = 0, pending = 0;
-        setStatus(`Pulling notes 0/${accts.length}…`);
-        await loadNotes(fac, accts, CL.addDays(today(), -NOTES_LOOKBACK_DAYS), today(), (acct, notes, charges) => {
-          if (gen !== state.gen) return;
-          done++;
-          if (notes) state.notes.set(acct, notes); else state.noteErrors++;
-          if (charges) state.charges.set(acct, charges);
-          setStatus(`Pulling notes ${done}/${accts.length}…`);
-          if (!pending) pending = requestAnimationFrame(() => { pending = 0; rebuild(); render(); });
-        }, () => gen === state.gen);
-        if (gen !== state.gen) return;
-        state.notesBusy = false;
-        rebuild();
-        render();
-        const warn = [...census.warnings, ...(state.noteErrors ? [`notes couldn't load for ${state.noteErrors} patient(s)`] : [])];
-        const at = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-        setStatus(`Updated ${at}${warn.length ? ' · ' + warn.join('; ') : ''}`, warn.length > 0);
+        await pullNotes(gen, false);
       } catch (e) {
         setStatus(e.message, true);
       } finally {
@@ -328,9 +364,41 @@
         if (m === 'add') openChart(acct, 'add', { noteDate: day });
       });
       btn.closest('td').appendChild(menu);
-      const box = view.closest('.panel')?.getBoundingClientRect();
-      if (box && menu.getBoundingClientRect().bottom > box.bottom) menu.classList.add('up');
+      flipIfNeeded(menu);
       menu.querySelector('button').focus();
+    }
+    // Someone wrote it already: say who and when, and let them open Notes or write another.
+    function conflictMenu(i, mode, opt, there, isEval, date) {
+      closeMenu();
+      const cell = view.querySelector(`.cl-list [data-open="${CSS.escape(i.acct)}"]`)?.closest('tr')?.querySelector('.cl-missed');
+      if (!cell) return;
+      const n = there[0];
+      const hhmm = t => { t = Number(t) || 0; if (!t) return ''; const h = Math.floor(t / 100) % 24, m = t % 100; return ` at ${(h % 12) || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
+      const who = CL.writer(n) || 'Someone';
+      const what = isEval ? `an eval (${CL.mmdd(n.date)})` : `a note for ${date === today() ? 'today' : CL.mmdd(date)}`;
+      const menu = document.createElement('div');
+      menu.className = 'cl-menu';
+      menu.setAttribute('role', 'alertdialog');
+      menu.innerHTML = `<b>${esc(i.name)}: ${esc(who)} already wrote ${esc(what)}${esc(hhmm(n.time))}.</b>
+        <button type="button" data-m="open">Open Notes</button>
+        <button type="button" data-m="go">Write another anyway</button>
+        <button type="button" data-m="cancel" class="cl-link">Cancel</button>`;
+      menu.addEventListener('click', ev => {
+        const m = ev.target.closest('[data-m]')?.dataset.m;
+        if (!m) return;
+        closeMenu();
+        if (m === 'open') openChart(i.acct, 'open');
+        if (m === 'go') openChart(i.acct, mode, { ...opt, force: true });
+      });
+      cell.appendChild(menu);
+      flipIfNeeded(menu);
+      menu.querySelector('button').focus();
+    }
+    // Open the menu upward only when it would run off the bottom and there's room above.
+    function flipIfNeeded(menu) {
+      const r = menu.getBoundingClientRect(), cell = menu.parentElement.getBoundingClientRect();
+      const top = view.querySelector('.cl-list thead')?.getBoundingClientRect().bottom || 0;
+      if (r.bottom > window.innerHeight && cell.top - r.height > top) menu.classList.add('up');
     }
     const closeMenu = () => view.querySelectorAll('.cl-menu').forEach(m => m.remove());
 
@@ -341,6 +409,21 @@
       const i = state.items.find(x => x.acct === acct);
       if (!i) return;
       opening = true;
+      // Written since the list loaded? Check this patient's notes again before starting one.
+      if ((mode === 'add' || mode === 'copy') && !opt.force) {
+        const date = opt.noteDate || today();
+        setStatus(`${i.name}: checking for a note someone just wrote…`);
+        const fresh = await freshenOne(acct).catch(() => false);
+        const isEval = i.needsEval && !opt.noteDate;
+        const there = (state.notes.get(acct) || []).filter(n => n.list === state.list && (isEval ? n.tag === 'ADM' : n.date === date));
+        if (there.length) {
+          opening = false;
+          setStatus('');
+          conflictMenu(i, mode, opt, there, isEval, date);
+          return;
+        }
+        if (!fresh) setStatus(`${i.name}: couldn't re-check the notes; going ahead.`);
+      }
       if (!await ensureBridge()) {
         opening = false;
         setStatus("WellSky isn't answering the extension. Refresh the WellSky page (F5) and try again.", true);
@@ -424,7 +507,7 @@
     loadPrefs().catch(() => {});
 
     return {
-      onShow() { if (!state.loaded && !state.busy) refresh(); },
+      onShow() { if (!state.loaded && !state.busy) refresh(); else freshen(); },
     };
   }
 })();

@@ -92,6 +92,12 @@ picker in the header applies to every tab.
   number (orange when the PT visit is due, red when overdue), and **No note** is
   a bold count that expands to the days. When today's note isn't written,
   **Today** holds the small **⧉ m/d** (copy) and **+ New** buttons.
+  A written note shows who wrote it (WellSky username like JKELLEY, or the
+  name in parentheses). Notes are pulled again when they're 3+ minutes old (on
+  opening the panel and every few minutes while it's open), and right before
+  **+ New** / **⧉** / a missed day starts a note: if someone wrote one since the
+  list loaded, it says who and when and offers **Open Notes** or **Write
+  another anyway**.
   **+ New** / **+ Eval** opens the chart's Notes, uses Add > **Add Note
   Template**, picks the form and your discipline (Physical Therapy Note - LTCH [E50] / eval E79, OT
   L84 / E81, SLP Daily Session Note S90 / S80) and presses Open. **⧉ m/d**
