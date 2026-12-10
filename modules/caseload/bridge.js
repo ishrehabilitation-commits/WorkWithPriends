@@ -417,6 +417,27 @@
     document.body.appendChild(bar);
   }
 
+  // Close the note opened view-only ("Form: Physical Therapy Note - LTCH"): its own Close
+  // button first (what a person would press), else its closable tab. Then back to Notes, whose
+  // toolbar has to be showing for Add > Add Note Template.
+  const gone = c => !c || c.destroyed || c.isDestroyed || !c.el || !c.isVisible(true);
+  async function closeViewed(src, notes, chart) {
+    const holders = [src, src.up && src.up('[closable=true]'), src.up && src.up('window')].filter(Boolean);
+    const btn = holders.flatMap(h => h.query('button')).find(b => b.isVisible(true) && !b.isDisabled() && /^\s*close\s*$/i.test(b.text || ''));
+    try {
+      if (btn) btn.el.dom.click();
+      else { const t = holders[1] || holders[2] || src; t.close ? t.close() : t.destroy(); }
+    } catch (err) { /* checked below */ }
+    if (!await waitFor(() => gone(src), 5000)) {
+      const t = holders[1] || holders[2];
+      try { if (t && t.close) t.close(); } catch (err) { /* checked below */ }
+      if (!await waitFor(() => gone(src), 3000)) return false;
+    }
+    if (chart && chart.setActiveTab) chart.setActiveTab(notes);
+    await waitFor(() => notes.isVisible(true) && findTemplate(notes), 6000);
+    return true;
+  }
+
   async function fillFromNote(notes, p) {
     const grid = notes.down('#notesGrid');
     const st = grid.getStore();
@@ -442,9 +463,10 @@
     await settle(src, 6000);
     const answers = readAnswers(src);
     // The form sits inside the chart's sub-tab (the one with the ✕); close that, not just the form.
-    const srcTab = (src.up && src.up('[closable=true]')) || src;
-    try { srcTab.close ? srcTab.close() : srcTab.destroy(); } catch (err) { /* leave it open */ }
-    if (chart && chart.setActiveTab) chart.setActiveTab(notes);
+    status('Closing the note I read…');
+    if (!await closeViewed(src, notes, chart)) {
+      return { ok: true, message: `I read ${answers.size} answer(s), but couldn't close the ${mmdd(p.sourceDate)} note. Close it and try again; nothing was filled.` };
+    }
     if (!answers.size) {
       // For troubleshooting: what the fields look like (no values, just property names).
       const all = src.query('field');
