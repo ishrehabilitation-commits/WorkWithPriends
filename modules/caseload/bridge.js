@@ -294,12 +294,18 @@
   // ---------- fill a new note from another therapist's note ----------
   const formTabs = () => Ext.ComponentQuery.query('HCSclinicalformtab').filter(c => !c.destroyed && !c.isDestroyed && c.down('viewselection'));
   const waitNewFormTab = before => waitFor(() => formTabs().find(c => !before.has(c.id) && c.down('viewselection').getStore().getCount()), 15000);
-  // Question fields carry their codes (EMRQ + category + question + response) in responseCodes.
-  const qFields = ft => ft.query('[responseCodes]').filter(f => f.getValue && f.setValue);
+  // Question fields carry their answer code (EMRQ + category + question + response) in
+  // answerId; checkboxes and radios share it, so their box label tells them apart. The form's
+  // own date and time, and the signature category, are left alone.
+  const SKIP_XTYPES = /^(datefield|HCStime|timefield|HCSdatetime)/i;
+  const qFields = ft => ft.query('field').filter(f => /EMRQ\d+/.test(f.answerId || '') && f.getValue && f.setValue &&
+    !SKIP_XTYPES.test(f.xtype || '') && !/cosign|signature/i.test((f.up('[isFormCategory]') || {}).title || ''));
+  const isBox = f => /checkbox|radio/i.test(f.xtype || '') && !/group/i.test(f.xtype || '');
   function fieldKeys(ft) {
     const seen = new Map();
     return qFields(ft).map(f => {
-      const base = `${String(f.responseCodes)}|${f.xtype || ''}`;
+      const base = `${/EMRQ\d+/.exec(f.answerId)[0]}|${f.xtype}`;
+      if (isBox(f)) return { key: `${base}|${f.inputValue != null ? f.inputValue : ''}|${f.boxLabel || ''}`, f };
       const n = (seen.get(base) || 0) + 1; seen.set(base, n);
       return { key: `${base}|${n}`, f };
     });
@@ -308,11 +314,33 @@
     (typeof v === 'object' && !(v instanceof Date) && !Object.values(v).some(x => !isEmpty(x)));
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
+  // Full Form View renders every category, so every answer can be read and set. It's a header
+  // tool on the form (data-qtip "Full Form View"); press it when only one category shows.
+  const shownCats = ft => ft.query('[isFormCategory]').filter(c => c.rendered && c.isVisible && c.isVisible(true)).length;
+  async function settle(ft, ms = 12000) {
+    let last = -1, stable = 0;
+    const end = Date.now() + ms;
+    while (Date.now() < end && stable < 3) {
+      const n = qFields(ft).filter(f => f.rendered).length;
+      stable = n === last ? stable + 1 : 0; last = n;
+      await sleep(400);
+    }
+  }
+  async function ensureFullForm(ft) {
+    const cats = ft.query('[isFormCategory]').length;
+    if (cats > 1 && shownCats(ft) > 1) return true;
+    const tool = ft.el && [...ft.el.dom.querySelectorAll('[data-qtip="Full Form View"]')].find(t => t.offsetParent);
+    if (!tool) return false;
+    for (const type of ['mousedown', 'mouseup', 'click']) tool.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }));
+    await settle(ft);
+    return true;
+  }
+
   function readAnswers(ft) {
     const out = new Map();
     for (const { key, f } of fieldKeys(ft)) {
       const v = f.getValue();
-      if (!isEmpty(v)) out.set(key, v instanceof Date ? new Date(v.getTime()) : JSON.parse(JSON.stringify(v)));
+      if (!isEmpty(v)) out.set(key, { v: v instanceof Date ? new Date(v.getTime()) : JSON.parse(JSON.stringify(v)), box: isBox(f) });
     }
     return out;
   }
@@ -396,6 +424,9 @@
     const src = await waitNewFormTab(before);
     if (!src) return { ok: true, message: `The ${mmdd(p.sourceDate)} note didn't open, so nothing was filled.` };
     await sleep(800);
+    status('Showing the full form…');
+    await ensureFullForm(src);
+    await settle(src, 6000);
     const answers = readAnswers(src);
     src.close ? src.close() : src.destroy();
     if (chart && chart.setActiveTab) chart.setActiveTab(notes);
@@ -412,24 +443,38 @@
     if (!ft) return { ok: true, message: "The new note didn't open in time, so nothing was filled." };
     await sleep(800);
 
-    // 3. Fill the matching fields and highlight them.
+    // 3. Fill the matching fields and highlight them. Answers open more questions (Missed Entire
+    //    Session = No, then each Note Type box shows its own fields), so boxes go first and the
+    //    rest are tried again after each pass until nothing new matches.
     status('Filling the new note…');
     ensureFillCss();
-    const filled = [];
-    let missing = 0;
-    const target = new Map(fieldKeys(ft).map(x => [x.key, x.f]));
-    for (const [key, v] of answers) {
-      const f = target.get(key);
-      if (!f || f.readOnly || (f.isDisabled && f.isDisabled())) { missing++; continue; }
-      const was = f.getValue();
-      if (same(was, v)) continue;
-      try {
-        f.setValue(v);
-        f.fireEvent('change', f, f.getValue(), was);
-        f.addCls('wwp-filled');
-        filled.push({ f, before: was });
-      } catch (err) { missing++; }
+    await ensureFullForm(ft);
+    const filled = [], done = new Set();
+    const order = [...answers.entries()].sort((a, b) => (b[1].box - a[1].box));
+    for (let pass = 0; pass < 6; pass++) {
+      const target = new Map(fieldKeys(ft).map(x => [x.key, x.f]));
+      let n = 0;
+      for (const [key, { v, box }] of order) {
+        if (done.has(key)) continue;
+        const f = target.get(key);
+        if (!f || f.readOnly || (f.isDisabled && f.isDisabled())) continue;
+        done.add(key);
+        const was = f.getValue();
+        if (same(was, v)) continue;
+        try {
+          f.setValue(v);                               // Ext fires change, so WellSky shows what depends on it
+          f.addCls('wwp-filled');
+          filled.push({ f, before: was });
+          n++;
+          if (box) await sleep(150);
+        } catch (err) { done.delete(key); }
+      }
+      if (!n && pass) break;
+      await sleep(700);
+      await ensureFullForm(ft);
+      await settle(ft, 4000);
     }
+    const missing = answers.size - done.size;
     const label = `${p.sourceBy || 'another therapist'}'s ${mmdd(p.sourceDate)} note`;
     reviewBar(ft, filled, label);
     return { ok: true, message: `New note${p.noteDate ? ' for ' + mmdd(p.noteDate) : ''}: filled ${filled.length} field(s) from ${label}${missing ? `, ${missing} didn't match` : ''}. Review them (orange) before you sign; nothing is saved.` };
