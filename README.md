@@ -102,7 +102,11 @@ picker in the header applies to every tab.
   Template**, picks the form and your discipline (Physical Therapy Note - LTCH [E50] / eval E79, OT
   L84 / E81, SLP Daily Session Note S90 / S80) and presses Open. **⧉ m/d**
   selects your own last daily note with charges (WellSky only copies a
-  note you wrote; a newer note by someone else is named in the tooltip) (refusal notes, with no charges on
+  note you wrote). When someone else's note is newer, ⧉ (dashed) offers
+  **New note from their note (review)**: it opens their note view-only, reads
+  the answers, opens a new note and fills the fields with the same question
+  codes, outlined in orange, with a review bar (Review/Next, Undo all, Done).
+  Nothing is saved; you review every field and sign (refusal notes, with no charges on
   that list in HOHCCHG, are skipped) and presses WellSky's Copy. Click a red
   missed day to start a note dated that day: if there's an earlier charged
   daily note it offers **Copy** that note or **New note**, otherwise it opens a
