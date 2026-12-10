@@ -103,8 +103,8 @@ picker in the header applies to every tab.
   L84 / E81, SLP Daily Session Note S90 / S80) and presses Open. **⧉ m/d**
   selects your own last daily note with charges (WellSky only copies a
   note you wrote). When someone else's note is newer, ⧉ (dashed) offers
-  **New note from their note (review)**: it opens their note view-only, reads
-  the answers, opens a new note and fills the fields with the same question
+  **New note from their note (review)**: it reads their note's answers (HXHFORM R,
+  the request Notes makes to show a note read-only), opens a new note and fills the fields with the same question
   codes, outlined in orange, with a review bar (Review/Next, Undo all, Done).
   Nothing is saved; you review every field and sign (refusal notes, with no charges on
   that list in HOHCCHG, are skipped) and presses WellSky's Copy. Click a red

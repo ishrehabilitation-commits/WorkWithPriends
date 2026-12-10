@@ -363,7 +363,7 @@
       menu.className = 'cl-menu';
       menu.setAttribute('role', 'dialog');
       menu.innerHTML = `<b>${esc(i.name)}: note for ${esc(day ? CL.mmdd(day) : 'today')}</b>
-        ${fillFrom ? `<button type="button" data-m="fill" title="Opens ${esc(whoName(fillFrom))}'s note view-only, then a new note with its answers filled in and highlighted. Nothing is saved; review every field before you sign.">New note from ${esc(whoName(fillFrom))}'s ${esc(CL.mmdd(fillFrom.date))} note (review)</button>` : ''}
+        ${fillFrom ? `<button type="button" data-m="fill" title="Reads ${esc(whoName(fillFrom))}'s note, then opens a new note with its answers filled in and highlighted. Nothing is saved; review every field before you sign.">New note from ${esc(whoName(fillFrom))}'s ${esc(CL.mmdd(fillFrom.date))} note (review)</button>` : ''}
         ${note ? `<button type="button" data-m="copy">Copy your ${esc(CL.mmdd(note.date))} note</button>` : ''}
         <button type="button" data-m="add">New blank note</button>
         <button type="button" data-m="cancel" class="cl-link">Cancel</button>
@@ -454,6 +454,24 @@
         const on = e => { clearTimeout(t); document.removeEventListener('wwp:cl4:opened', on); try { resolve(JSON.parse(e.detail)); } catch { resolve({ ok: false, error: 'No answer from WellSky.' }); } };
         document.addEventListener('wwp:cl4:opened', on);
       });
+      // Another therapist's note: read its answers here (HXHFORM R, as Notes does to show it).
+      let answers = null;
+      if (mode === 'fill' && opt.source) {
+        setStatus(`${i.name}: reading ${whoName(opt.source)}'s ${CL.mmdd(opt.source.date)} note…`);
+        try {
+          const { token } = await getSession();
+          const userId = await getUserId();
+          const res = await json('/Interactant/get/HXHFORM', CL.buildFormReadBody({ userId, token, facility: state.facility,
+            account: acct, formCode: CL.FORMS[state.list].daily, note: opt.source }));
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          answers = CL.parseFormAnswers(res.text);
+        } catch (err) {
+          opening = false;
+          setStatus(`Couldn't read that note: ${err.message}`, true);
+          return;
+        }
+        if (!answers.length) { opening = false; setStatus("That note has no answers to copy.", true); return; }
+      }
       makeRoom();
       const f = CL.FORMS[state.list];
       // A missed day is always a daily note, even for a patient whose eval is due.
@@ -462,7 +480,7 @@
         lv6: state.facility, account: acct, mrn: i.row.mrn || '', mode, disc: prefs.disc,
         formCode: isEval ? f.eval : f.daily, tag: isEval ? 'ADM' : 'DLY',
         copySeq: mode === 'copy' ? (opt.copySeq ?? i.lastDaily?.seq) : null, noteDate: opt.noteDate || null,
-        ...(mode === 'fill' && opt.source ? { sourceSeq: opt.source.seq, sourceBy: whoName(opt.source), sourceDate: opt.source.date } : {}),
+        ...(mode === 'fill' && opt.source ? { answers, sourceBy: whoName(opt.source), sourceDate: opt.source.date } : {}),
       }) }));
       done.then(res => {
         opening = false;
