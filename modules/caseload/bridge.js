@@ -101,6 +101,44 @@
     return c.fireHandler && c.fireHandler();
   }
 
+  // Discipline records: WellSky's list may carry a code (PTA) or only the name ("Physical
+  // Therapy Assistant"). An assistant's Add Note Template lists only their own discipline.
+  const DISC_CODES = { PT: ['PT'], PTA: ['PTA'], OT: ['OT'], COTA: ['COTA', 'OTA'], SLP: ['SLP', 'ST'] };
+  const DISC_NAMES = {
+    PT: /^\s*phys\w*\s+therap(ist|y)\s*$/i, PTA: /phys\w*\s+therap\w*\s+assist/i,
+    OT: /^\s*occ\w*\s+therap(ist|y)\s*$/i, COTA: /occ\w*\s+therap\w*\s+assist|\bc?ota\b/i,
+    SLP: /speech|language|\bslp\b/i,
+  };
+  function discRecord(store, disc) {
+    if (!store || !store.getRange) return null;
+    const codes = DISC_CODES[disc] || [disc], name = DISC_NAMES[disc];
+    const recs = store.getRange();
+    return recs.find(r => codes.some(c => String(r.get('CODE') || '').trim().toUpperCase() === c)) ||
+      (name && recs.find(r => Object.values(r.getData ? r.getData() : r.data || {}).some(v => typeof v === 'string' && name.test(v)))) ||
+      null;
+  }
+  // The Discipline box: by its label, or else the one whose list holds the user's discipline.
+  function discField(win, skip) {
+    const combos = win.query('combobox').filter(c => c !== skip);
+    return combos.find(c => /discipline/i.test(c.fieldLabel || c.name || c.itemId || '')) ||
+      combos.find(c => discRecord(c.getStore && c.getStore(), DISC_PROBE)) || null;
+  }
+  let DISC_PROBE = '';
+  // Set the Discipline box to the user's discipline; when it lists only one, that's the one.
+  // -> 'set' | 'already' | 'none' (no box) | 'missing' (box, but no match)
+  function setDiscipline(win, disc, skip) {
+    DISC_PROBE = disc;
+    const c = discField(win, skip);
+    if (!c) return 'none';
+    const st = c.getStore && c.getStore();
+    const rec = discRecord(st, disc) || (st && st.getCount && st.getCount() === 1 ? st.getAt(0) : null);
+    if (!rec) return c.getValue() ? 'already' : 'missing';
+    const v = rec.get(c.valueField);
+    if (c.getValue() === v) return 'already';
+    c.setValue(v); c.fireEvent('select', c, rec); c.fireEvent('change', c, c.getValue());
+    return 'set';
+  }
+
   // WellSky's pickers after Add / Copy: pick a record whose CODE / FORMCODE matches.
   function pickIn(win, field, values) {
     for (const c of win.query('combobox')) {
@@ -167,10 +205,9 @@
     if (!formCombo) return { form: false };
     choose(formCombo, byStore('FORMCODE', formCode) ? 'FORMCODE' : 'CODE', formCode);
     await sleep(500);
-    const discs = disc === 'SLP' ? ['SLP', 'ST'] : [disc];
-    const discCombo = combos.find(c => c !== formCombo && discs.some(d => { const st = c.getStore && c.getStore(); return st && st.findRecord && st.findRecord('CODE', d, 0, false, true, true); }));
-    const discCode = discCombo && discs.find(d => discCombo.getStore().findRecord('CODE', d, 0, false, true, true));
-    if (discCombo && discCode && discCombo.getValue() !== discCode) { choose(discCombo, 'CODE', discCode); await sleep(300); }
+    DISC_PROBE = disc;
+    const discCombo = discField(win, formCombo);
+    if (setDiscipline(win, disc, formCombo) === 'set') await sleep(300);
     const empty = combos.filter(c => c !== formCombo && c !== discCombo && !c.getValue());
     for (const c of empty) {
       const st = c.getStore && c.getStore();
@@ -192,7 +229,6 @@
 
   // Up to two pickers (discipline, then form). Only presses OK on a picker where it chose something.
   async function handlePickers(before, disc, formCode, noteDate) {
-    const discs = disc === 'SLP' ? ['SLP', 'ST'] : [disc];
     const out = { disc: false, form: false, pressed: false, window: false, date: false };
     for (let round = 0; round < 2; round++) {
       const win = await waitFor(() => visibleWindows().find(w => !before.has(w.id)), round ? 4000 : 6000);
@@ -201,7 +237,7 @@
       before.add(win.id);
       await sleep(300);
       if (noteDate && setDate(win, noteDate)) out.date = true;
-      const d = !!disc && pickIn(win, 'CODE', discs);
+      const d = !!disc && (['set', 'already'].includes(setDiscipline(win, disc, null)) || pickIn(win, 'CODE', DISC_CODES[disc] || [disc]));
       const f = !!formCode && (pickIn(win, 'FORMCODE', [formCode]) || pickIn(win, 'CODE', [formCode]));
       out.disc = out.disc || d; out.form = out.form || f;
       if (!d && !f) break;                       // a picker we don't recognize: leave it to the therapist
