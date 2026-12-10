@@ -135,10 +135,14 @@
       if (i.written) return `<span class="cl-tag ok" title="${esc([...i.writtenBy, ...i.todayForms].join(' · '))}">✓ Written</span>`
         + (i.writers.length ? ` <span class="cl-by">${esc(i.writers.join(', '))}</span>` : '');
       const tag = i.workDay ? '<span class="cl-tag todo">Not yet</span>' : `<span class="cl-muted">${esc(CL.holidayName(today()) || 'Weekend')}</span>`;
-      // WellSky only copies your own notes, so ⧉ is your last one; a newer note by someone else is mentioned.
-      const newer = i.lastOther && (!i.lastDaily || i.lastOther.date > i.lastDaily.date)
-        ? ` The newest note is ${CL.writer(i.lastOther)}'s ${CL.mmdd(i.lastOther.date)}; WellSky only copies your own.` : '';
-      const copy = i.lastDaily ? `<button type="button" class="cl-ico${newer ? ' older' : ''}" data-copy="${acct}" title="${esc(`Copy your ${CL.mmdd(i.lastDaily.date)} note into a new note for today.${newer}`)}">⧉ ${esc(CL.mmdd(i.lastDaily.date))}</button>` : '';
+      // ⧉ copies your own last note. When someone else's is newer (WellSky won't copy it), ⧉ shows
+      // its date with a dashed border and offers a new note filled from it, or your own.
+      const other = i.lastOther && (!i.lastDaily || i.lastOther.date > i.lastDaily.date) ? i.lastOther : null;
+      const src = other || i.lastDaily;
+      const tip = other
+        ? `${whoName(other)}'s ${CL.mmdd(other.date)} note is the newest. Choose: a new note filled from it (you review), ${i.lastDaily ? `copy your ${CL.mmdd(i.lastDaily.date)} note, ` : ''}or a blank note.`
+        : src ? `Copy your ${CL.mmdd(src.date)} note into a new note for today.` : '';
+      const copy = src ? `<button type="button" class="cl-ico${other ? ' older' : ''}" data-copy="${acct}" title="${esc(tip)}">⧉ ${esc(CL.mmdd(src.date))}</button>` : '';
       return `${tag}<span class="cl-acts">${copy}<button type="button" class="cl-ico" data-add="${acct}" title="Open a new ${esc(f.dailyName)}">+ New</button></span>`;
     }
 
@@ -309,16 +313,16 @@
 
     // ---------- open chart / add note (bridge.js in the page) ----------
     let opening = false;
-    document.addEventListener('wwp:cl3:status', e => {
+    document.addEventListener('wwp:cl4:status', e => {
       try { const { msg, err } = JSON.parse(e.detail); if (opening && msg) { setStatus(msg, err); ctx.toast(msg, err); } } catch { /* not ours */ }
     });
     // Is bridge.js answering in the page? A WellSky page that was open before an update
     // doesn't have it, so ask the background to add it.
     const ping = (ms = 500) => new Promise(resolve => {
-      const on = () => { clearTimeout(t); document.removeEventListener('wwp:cl3:pong', on); resolve(true); };
-      const t = setTimeout(() => { document.removeEventListener('wwp:cl3:pong', on); resolve(false); }, ms);
-      document.addEventListener('wwp:cl3:pong', on);
-      document.dispatchEvent(new CustomEvent('wwp:cl3:ping'));
+      const on = () => { clearTimeout(t); document.removeEventListener('wwp:cl4:pong', on); resolve(true); };
+      const t = setTimeout(() => { document.removeEventListener('wwp:cl4:pong', on); resolve(false); }, ms);
+      document.addEventListener('wwp:cl4:pong', on);
+      document.dispatchEvent(new CustomEvent('wwp:cl4:ping'));
     });
     async function ensureBridge() {
       if (await ping()) return true;
@@ -332,7 +336,7 @@
     const MIN_WELLSKY = 760;
     let docked = false;
     const panelWidth = () => Math.ceil(view.closest('.panel')?.getBoundingClientRect().width || 780);
-    const dock = px => document.dispatchEvent(new CustomEvent('wwp:cl3:dock', { detail: JSON.stringify({ px }) }));
+    const dock = px => document.dispatchEvent(new CustomEvent('wwp:cl4:dock', { detail: JSON.stringify({ px }) }));
     function makeRoom() {
       if (prefs.beside !== false && window.innerWidth - panelWidth() >= MIN_WELLSKY) {
         dock(panelWidth()); docked = true; return;
@@ -341,40 +345,51 @@
     }
     window.WWP?.ui?.onClose?.(() => { if (docked) { docked = false; dock(0); } });
 
-    // A missed day: copy the last charged note before it, or start a new one.
-    function dayMenu(btn) {
-      const acct = btn.dataset.acct, day = Number(btn.dataset.day);
+    // A note for a day (a missed day, or today from ⧉): copy your own last charged note, start
+    // a new note filled from someone else's newer one (WellSky only copies your own), or a
+    // new blank note. day = null means today.
+    function noteMenu(acct, day, { direct } = {}) {
       const i = state.items.find(x => x.acct === acct);
       if (!i) return;
       closeMenu();
-      const { note, skipped, other } = CL.copySource(state.notes.get(acct), state.list, day,
+      const target = day || today();
+      const { note, skipped, other } = CL.copySource(state.notes.get(acct), state.list, target,
         state.charges.has(acct) ? CL.chargedDates(state.charges.get(acct), state.list) : null, state.user?.userId);
-      if (!note) { openChart(acct, 'add', { noteDate: day }); return; }
+      const fillFrom = other && (!note || other.date > note.date) ? other : null;
+      const dated = day ? { noteDate: day } : {};
+      if (!note && !fillFrom) { openChart(acct, 'add', dated); return; }
+      if (direct && note && !fillFrom) { openChart(acct, 'copy', { ...dated, copySeq: note.seq }); return; }
       const menu = document.createElement('div');
       menu.className = 'cl-menu';
       menu.setAttribute('role', 'dialog');
-      menu.innerHTML = `<b>${esc(i.name)}: note for ${esc(CL.mmdd(day))}</b>
-        <button type="button" data-m="copy">Copy your ${esc(CL.mmdd(note.date))} note</button>
-        <button type="button" data-m="add">New note</button>
+      menu.innerHTML = `<b>${esc(i.name)}: note for ${esc(day ? CL.mmdd(day) : 'today')}</b>
+        ${fillFrom ? `<button type="button" data-m="fill" title="Opens ${esc(whoName(fillFrom))}'s note view-only, then a new note with its answers filled in and highlighted. Nothing is saved; review every field before you sign.">New note from ${esc(whoName(fillFrom))}'s ${esc(CL.mmdd(fillFrom.date))} note (review)</button>` : ''}
+        ${note ? `<button type="button" data-m="copy">Copy your ${esc(CL.mmdd(note.date))} note</button>` : ''}
+        <button type="button" data-m="add">New blank note</button>
         <button type="button" data-m="cancel" class="cl-link">Cancel</button>
-        ${other && other.date > note.date ? `<div class="cl-sub">${esc(CL.writer(other))}'s ${esc(CL.mmdd(other.date))} note is newer, but WellSky only copies your own.</div>` : ''}
         ${skipped.length ? `<div class="cl-sub">Skipped ${esc(skipped.map(CL.mmdd).join(', '))}: no charges (refusal).</div>` : ''}
         ${state.charges.has(acct) ? '' : `<div class="cl-sub">Charges didn't load, so refusal notes couldn't be skipped.</div>`}`;
       menu.addEventListener('click', ev => {
         const m = ev.target.closest('[data-m]')?.dataset.m;
         if (!m) return;
         closeMenu();
-        if (m === 'copy') openChart(acct, 'copy', { noteDate: day, copySeq: note.seq });
-        if (m === 'add') openChart(acct, 'add', { noteDate: day });
+        if (m === 'fill') openChart(acct, 'fill', { ...dated, source: fillFrom });
+        if (m === 'copy') openChart(acct, 'copy', { ...dated, copySeq: note.seq });
+        if (m === 'add') openChart(acct, 'add', dated);
       });
-      btn.closest('td').appendChild(menu);
+      const cell = rowCell(acct);
+      if (!cell) return;
+      cell.appendChild(menu);
       flipIfNeeded(menu);
       menu.querySelector('button').focus();
     }
+    // "JKELLEY" or "Kelley, Jacob" (no parentheses), for "...'s note".
+    function whoName(n) { return CL.writer(n).replace(/^\((.*)\)$/, '$1') || 'another therapist'; }
+    const rowCell = acct => view.querySelector(`.cl-list [data-open="${CSS.escape(acct)}"]`)?.closest('tr')?.querySelector('.cl-missed');
     // Someone wrote it already: say who and when, and let them open Notes or write another.
     function conflictMenu(i, mode, opt, there, isEval, date) {
       closeMenu();
-      const cell = view.querySelector(`.cl-list [data-open="${CSS.escape(i.acct)}"]`)?.closest('tr')?.querySelector('.cl-missed');
+      const cell = rowCell(i.acct);
       if (!cell) return;
       const n = there[0];
       const hhmm = t => { t = Number(t) || 0; if (!t) return ''; const h = Math.floor(t / 100) % 24, m = t % 100; return ` at ${(h % 12) || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
@@ -414,7 +429,7 @@
       if (!i) return;
       opening = true;
       // Written since the list loaded? Check this patient's notes again before starting one.
-      if ((mode === 'add' || mode === 'copy') && !opt.force) {
+      if ((mode === 'add' || mode === 'copy' || mode === 'fill') && !opt.force) {
         const date = opt.noteDate || today();
         setStatus(`${i.name}: checking for a note someone just wrote…`);
         const fresh = await freshenOne(acct).catch(() => false);
@@ -435,18 +450,19 @@
       }
       setStatus(`${i.name}: opening${opt.noteDate ? ` a note for ${CL.mmdd(opt.noteDate)}` : ''}…`);
       const done = new Promise(resolve => {
-        const t = setTimeout(() => { document.removeEventListener('wwp:cl3:opened', on); resolve({ ok: false, error: 'WellSky took too long to open the chart. Try again.' }); }, 60000);
-        const on = e => { clearTimeout(t); document.removeEventListener('wwp:cl3:opened', on); try { resolve(JSON.parse(e.detail)); } catch { resolve({ ok: false, error: 'No answer from WellSky.' }); } };
-        document.addEventListener('wwp:cl3:opened', on);
+        const t = setTimeout(() => { document.removeEventListener('wwp:cl4:opened', on); resolve({ ok: false, error: 'WellSky took too long to open the chart. Try again.' }); }, mode === 'fill' ? 120000 : 60000);
+        const on = e => { clearTimeout(t); document.removeEventListener('wwp:cl4:opened', on); try { resolve(JSON.parse(e.detail)); } catch { resolve({ ok: false, error: 'No answer from WellSky.' }); } };
+        document.addEventListener('wwp:cl4:opened', on);
       });
       makeRoom();
       const f = CL.FORMS[state.list];
       // A missed day is always a daily note, even for a patient whose eval is due.
       const isEval = i.needsEval && !opt.noteDate;
-      document.dispatchEvent(new CustomEvent('wwp:cl3:open', { detail: JSON.stringify({
+      document.dispatchEvent(new CustomEvent('wwp:cl4:open', { detail: JSON.stringify({
         lv6: state.facility, account: acct, mrn: i.row.mrn || '', mode, disc: prefs.disc,
         formCode: isEval ? f.eval : f.daily, tag: isEval ? 'ADM' : 'DLY',
         copySeq: mode === 'copy' ? (opt.copySeq ?? i.lastDaily?.seq) : null, noteDate: opt.noteDate || null,
+        ...(mode === 'fill' && opt.source ? { sourceSeq: opt.source.seq, sourceBy: whoName(opt.source), sourceDate: opt.source.date } : {}),
       }) }));
       done.then(res => {
         opening = false;
@@ -476,7 +492,7 @@
     view.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.closest?.('.cl-stat')) { e.preventDefault(); tileKey(e); } });
     view.addEventListener('click', async e => {
       if (tileKey(e)) return;
-      const day = e.target.closest('[data-day]'); if (day) { dayMenu(day); return; }
+      const day = e.target.closest('[data-day]'); if (day) { noteMenu(day.dataset.acct, Number(day.dataset.day)); return; }
       const ex = e.target.closest('[data-expand]');
       if (ex) { const a = ex.dataset.expand; state.expanded.has(a) ? state.expanded.delete(a) : state.expanded.add(a); closeMenu(); render(); return; }
       if (!e.target.closest('.cl-menu')) closeMenu();
@@ -489,7 +505,7 @@
         prefs.workload[wlKey()] = [...wl]; save(); render(); return;
       }
       const add = e.target.closest('[data-add]'); if (add) { openChart(add.dataset.add, 'add'); return; }
-      const cp = e.target.closest('[data-copy]'); if (cp) { openChart(cp.dataset.copy, 'copy'); return; }
+      const cp = e.target.closest('[data-copy]'); if (cp) { noteMenu(cp.dataset.copy, null, { direct: true }); return; }
       const open = e.target.closest('[data-open]'); if (open) { openChart(open.dataset.open, 'open'); return; }
       const a = e.target.closest('button[data-a]')?.dataset.a;
       if (!a) return;
