@@ -135,7 +135,7 @@ test('copySource skips refusal notes (no charges) and notes on or after the targ
   const notes = [n(1, 20261125), n(2, 20261130), n(3, 20261201), n(4, 20261203), n(5, 20261124, 'ADM'), n(6, 20261202, 'DLY', 'OT')];
   const charged = new Set([20261125, 20261130, 20261203]);           // 12/1 was a refusal
   // A note for 12/2: 12/1 has no charges, so the 11/30 note is the one to copy.
-  assert.deepEqual(CL.copySource(notes, 'PT', 20261202, charged), { note: notes[1], skipped: [20261201] });
+  assert.deepEqual(CL.copySource(notes, 'PT', 20261202, charged), { note: notes[1], skipped: [20261201], other: null });
   // Charges unknown: nothing is skipped.
   assert.equal(CL.copySource(notes, 'PT', 20261202, null).note.seq, 3);
   // Nothing before 11/25 but an eval.
@@ -155,4 +155,14 @@ test('writer: WellSky username when there is one, else the name in parentheses',
   const s = CL.patientStatus(r, 'PT', [{ seq: 1, date: 20261202, list: 'PT', tag: 'DLY', disc: 'PTA', by: 'Assist, B', byId: 'BASSIST' }],
     { today: 20261202, lookbackDays: 14 });
   assert.deepEqual(s.writers, ['BASSIST']);
+});
+
+test('copySource with a user ID offers only that user\'s notes (WellSky copies only your own)', () => {
+  const n = (seq, date, byId) => ({ seq, date, time: 900, list: 'PT', tag: 'DLY', disc: 'PT', byId });
+  const notes = [n(1, 20261205, 'JKELLEY'), n(2, 20261208, 'RMCMASTER'), n(3, 20261209, 'RMCMASTER')];
+  const c = CL.copySource(notes, 'PT', 20261210, null, 'jkelley');
+  assert.equal(c.note.seq, 1);
+  assert.equal(c.other.seq, 3);
+  assert.equal(CL.copySource(notes, 'PT', 20261210, null, 'NOBODY').note, null);
+  assert.equal(CL.copySource(notes, 'PT', 20261210, null).note.seq, 3);   // no user: any note
 });
