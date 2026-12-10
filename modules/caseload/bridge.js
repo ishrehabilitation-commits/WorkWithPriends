@@ -298,13 +298,26 @@
   // answerId; checkboxes and radios share it, so their box label tells them apart. The form's
   // own date and time, and the signature category, are left alone.
   const SKIP_XTYPES = /^(datefield|HCStime|timefield|HCSdatetime)/i;
-  const qFields = ft => ft.query('field').filter(f => /EMRQ\d+/.test(f.answerId || '') && f.getValue && f.setValue &&
+  // The code isn't always in answerId: a read-only (Inquire) note may keep it elsewhere, and its
+  // checkboxes carry it in their name ("<form panel>EMRQ..."). So look in the likely places,
+  // then in any string property of the field.
+  const CODE_RX = /EMRQ\d{14}/;
+  function codeOf(f) {
+    if (f.__wwpCode !== undefined) return f.__wwpCode;
+    let m = null;
+    for (const v of [f.answerId, f.responseCodes, f.name, f.getName && f.getName(), f.itemId, f.questionId]) {
+      m = CODE_RX.exec(String(v || '')); if (m) break;
+    }
+    if (!m) for (const k of Object.keys(f)) { const v = f[k]; if (typeof v === 'string' && (m = CODE_RX.exec(v))) break; }
+    return (f.__wwpCode = m ? m[0] : '');
+  }
+  const qFields = ft => ft.query('field').filter(f => codeOf(f) && f.getValue && f.setValue &&
     !SKIP_XTYPES.test(f.xtype || '') && !/cosign|signature/i.test((f.up('[isFormCategory]') || {}).title || ''));
   const isBox = f => /checkbox|radio/i.test(f.xtype || '') && !/group/i.test(f.xtype || '');
   function fieldKeys(ft) {
     const seen = new Map();
     return qFields(ft).map(f => {
-      const base = `${/EMRQ\d+/.exec(f.answerId)[0]}|${f.xtype}`;
+      const base = `${codeOf(f)}|${f.xtype}`;
       if (isBox(f)) return { key: `${base}|${f.inputValue != null ? f.inputValue : ''}|${f.boxLabel || ''}`, f };
       const n = (seen.get(base) || 0) + 1; seen.set(base, n);
       return { key: `${base}|${n}`, f };
@@ -428,9 +441,18 @@
     await ensureFullForm(src);
     await settle(src, 6000);
     const answers = readAnswers(src);
-    src.close ? src.close() : src.destroy();
+    // The form sits inside the chart's sub-tab (the one with the ✕); close that, not just the form.
+    const srcTab = (src.up && src.up('[closable=true]')) || src;
+    try { srcTab.close ? srcTab.close() : srcTab.destroy(); } catch (err) { /* leave it open */ }
     if (chart && chart.setActiveTab) chart.setActiveTab(notes);
-    if (!answers.size) return { ok: true, message: `The ${mmdd(p.sourceDate)} note had no answers I could read, so nothing was filled.` };
+    if (!answers.size) {
+      // For troubleshooting: what the fields look like (no values, just property names).
+      const all = src.query('field');
+      const sample = all.slice(0, 40).map(f => ({ xtype: f.xtype, name: f.name, itemId: f.itemId, answerId: f.answerId,
+        props: Object.keys(f).filter(k => typeof f[k] === 'string' && /EMRQ|answer|quest|resp/i.test(k + f[k])).slice(0, 8) }));
+      console.info('[WWP fill] no coded fields in the source note', { fields: all.length, sample });
+      return { ok: true, message: `The ${mmdd(p.sourceDate)} note had no answers I could read (${all.length} fields, none coded), so nothing was filled. Details are in the console (F12).` };
+    }
 
     // 2. Open the new note.
     status('Opening Add Note Template…');
