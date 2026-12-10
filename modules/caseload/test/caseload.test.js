@@ -166,3 +166,34 @@ test('copySource with a user ID offers only that user\'s notes (WellSky copies o
   assert.equal(CL.copySource(notes, 'PT', 20261210, null, 'NOBODY').note, null);
   assert.equal(CL.copySource(notes, 'PT', 20261210, null).note.seq, 3);   // no user: any note
 });
+
+test('parseFormAnswers reads a note from HXHFORM R (made-up answers, real layout)', () => {
+  const q = (num, cat, resps) => ({ Type: 'Question', Desc: 'Q', QuestionNumber: num, RespCount: resps.length, Response: {
+    Desc: resps.map(r => r[0]), Code: resps.map((r, k) => `EMRQ${cat}${String(num).padStart(7, '0')}${String(k + 1).padStart(3, '0')}000000XXXX000001     000`),
+    Type: resps.map(r => r[1]), Checked: resps.map(r => r[2]), Text: resps.map(r => r[3] || ''), Data: resps.map(() => 0) } });
+  const items = [
+    { Type: 'Category', Desc: 'PT Session Information ' },
+    q(10331, '1257', [['No ', 'Radio', true], ['Yes ', 'Radio', false]]),
+    q(10269, '1257', [['Start Time: ', 'Text', true, '1215']]),
+    q(10270, '1257', [['Daily Session ', 'CheckBox', true], ['Discharge ', 'CheckBox', false]]),
+    q(7832, '1257', [[' ', 'Comment', false, 'Tolerated gait training well.']]),
+    q(9616, '1257', [['Total Planned Time (Min): ', 'Numeric', true, '45']]),
+    q(7734, '1025', [['05. Setup', 'RadioDropDown', false], ['06. Independent', 'RadioDropDown', true]]),
+    q(1, '1025', [['Date: ', 'Date', true, '12/09/2026']]),
+    { Type: 'Category', Desc: 'Review and/or Cosign ' },
+    q(2, '1300', [['Cosign ', 'CheckBox', true]]),
+  ];
+  const s = JSON.stringify(items).slice(1, -1);
+  const a = CL.parseFormAnswers({ RTRNCD: '', JSONDATA: [{ JSON: s.slice(0, 500) }, { JSON: s.slice(500) }] });
+  assert.deepEqual(a.map(x => [x.code, x.type, x.text]), [
+    ['EMRQ12570010331001', 'Radio', ''],
+    ['EMRQ12570010270001', 'CheckBox', ''],
+    ['EMRQ12570007832001', 'Comment', 'Tolerated gait training well.'],
+    ['EMRQ12570009616001', 'Numeric', '45'],
+    ['EMRQ10250007734002', 'RadioDropDown', ''],
+  ]);
+  assert.equal(a[4].q, 'EMRQ10250007734');
+  const body = JSON.parse(CL.buildFormReadBody({ userId: 'U', token: 'T', facility: 204, account: '1', formCode: 'E50',
+    note: { date: 20261209, time: 905, formSeq: 3 } }));
+  assert.deepEqual([body.data.REQFLG, body.data.FORMTIME, body.data.FORMNSEQ, body.data.FORMDATE], ['R', '0905', 3, '20261209']);
+});

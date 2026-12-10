@@ -14,9 +14,9 @@
  *     -> wwp:cl4:status {msg, err} …, wwp:cl4:opened {ok, error, message}
  *     noteDate (YYYYMMDD, optional): the date for the new note (a missed day). Add sets it
  *     in Add Note Template; Copy sets it in a picker if WellSky shows one with a date.
- *   mode 'fill' {sourceSeq, sourceBy, sourceDate}: WellSky only copies your own notes, so this
- *     opens another therapist's note view-only, reads its answers, closes it, opens a new
- *     note (Add Note Template, noteDate) and fills the fields with the same question codes.
+ *   mode 'fill' {answers, sourceBy, sourceDate}: WellSky only copies your own notes, so the
+ *     dashboard reads another therapist's note (HXHFORM R) and sends its answers; this opens a
+ *     new note (Add Note Template, noteDate) and fills the fields with the same answer codes.
  *     Every filled field is highlighted, and a review bar steps through them and can undo
  *     them all. Nothing is saved: the therapist reviews, edits and signs.
  *   wwp:cl4:dock {px}: shrink WellSky's screen so the dashboard (px wide, on the right)
@@ -314,17 +314,6 @@
   const qFields = ft => ft.query('field').filter(f => codeOf(f) && f.getValue && f.setValue &&
     !SKIP_XTYPES.test(f.xtype || '') && !/cosign|signature/i.test((f.up('[isFormCategory]') || {}).title || ''));
   const isBox = f => /checkbox|radio/i.test(f.xtype || '') && !/group/i.test(f.xtype || '');
-  function fieldKeys(ft) {
-    const seen = new Map();
-    return qFields(ft).map(f => {
-      const base = `${codeOf(f)}|${f.xtype}`;
-      if (isBox(f)) return { key: `${base}|${f.inputValue != null ? f.inputValue : ''}|${f.boxLabel || ''}`, f };
-      const n = (seen.get(base) || 0) + 1; seen.set(base, n);
-      return { key: `${base}|${n}`, f };
-    });
-  }
-  const isEmpty = v => v == null || v === '' || v === false || (Array.isArray(v) && !v.length) ||
-    (typeof v === 'object' && !(v instanceof Date) && !Object.values(v).some(x => !isEmpty(x)));
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
   // Full Form View renders every category, so every answer can be read and set. It's a header
@@ -347,15 +336,6 @@
     for (const type of ['mousedown', 'mouseup', 'click']) tool.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }));
     await settle(ft);
     return true;
-  }
-
-  function readAnswers(ft) {
-    const out = new Map();
-    for (const { key, f } of fieldKeys(ft)) {
-      const v = f.getValue();
-      if (!isEmpty(v)) out.set(key, { v: v instanceof Date ? new Date(v.getTime()) : JSON.parse(JSON.stringify(v)), box: isBox(f) });
-    }
-    return out;
   }
 
   const FILL_CSS = `
@@ -417,68 +397,36 @@
     document.body.appendChild(bar);
   }
 
-  // Close the note opened view-only ("Form: Physical Therapy Note - LTCH"): its own Close
-  // button first (what a person would press), else its closable tab. Then back to Notes, whose
-  // toolbar has to be showing for Add > Add Note Template.
-  const gone = c => !c || c.destroyed || c.isDestroyed || !c.el || !c.isVisible(true);
-  async function closeViewed(src, notes, chart) {
-    const holders = [src, src.up && src.up('[closable=true]'), src.up && src.up('window')].filter(Boolean);
-    const btn = holders.flatMap(h => h.query('button')).find(b => b.isVisible(true) && !b.isDisabled() && /^\s*close\s*$/i.test(b.text || ''));
-    try {
-      if (btn) btn.el.dom.click();
-      else { const t = holders[1] || holders[2] || src; t.close ? t.close() : t.destroy(); }
-    } catch (err) { /* checked below */ }
-    if (!await waitFor(() => gone(src), 5000)) {
-      const t = holders[1] || holders[2];
-      try { if (t && t.close) t.close(); } catch (err) { /* checked below */ }
-      if (!await waitFor(() => gone(src), 3000)) return false;
+  // Set one answer on the new note. Radios and checkboxes are their own fields (one code each);
+  // a RadioDropDown is one dropdown per question whose options carry the response codes.
+  const norm = x => String(x == null ? '' : x).replace(/\s+/g, ' ').trim().toLowerCase();
+  function applyAnswer(a, byCode, byQ) {
+    if (/dropdown|combo|select/i.test(a.type)) {
+      for (const f of byQ.get(a.q) || []) {
+        const st = f.getStore && f.getStore();
+        if (!st || !st.getRange) continue;
+        const rec = st.getRange().find(r => String(r.get('Code') || r.get('CODE') || '').indexOf(a.code) === 0) ||
+          st.getRange().find(r => norm(r.get(f.displayField) || r.get('Desc')) === norm(a.desc));
+        if (rec) return { f, v: rec.get(f.valueField) };
+      }
+      return null;
     }
-    if (chart && chart.setActiveTab) chart.setActiveTab(notes);
-    await waitFor(() => notes.isVisible(true) && findTemplate(notes), 6000);
-    return true;
+    const fs = (byCode.get(a.code) || []).filter(f => a.choice ? isBox(f) : !isBox(f));
+    const f = fs[0];
+    if (!f) return null;
+    if (a.choice) return { f, v: true };
+    return { f, v: /numeric|number/i.test(a.type) || /numberfield/i.test(f.xtype || '') ? Number(a.text) : a.text };
   }
 
   async function fillFromNote(notes, p) {
-    const grid = notes.down('#notesGrid');
-    const st = grid.getStore();
-    const idx = st.findBy(r => String(r.get('NOTESEQ')) === String(p.sourceSeq));
-    if (idx < 0) return { ok: true, message: `Notes are open, but the ${mmdd(p.sourceDate)} note isn't in the list's date range.` };
-    const rec = st.getAt(idx);
-    const chart = notes.up('tabpanel') || notes.ownerCt;
-
-    // 1. Open the other note view-only and read its answers.
-    status(`Reading ${p.sourceBy || 'the'} ${mmdd(p.sourceDate)} note…`);
-    let before = new Set(formTabs().map(c => c.id));
-    grid.getSelectionModel().select(rec);
-    grid.getView().focusRow && grid.getView().focusRow(rec);
-    await sleep(400);
-    const inq = notes.down('#inquire');
-    if (!inq || !notes.showNote) return { ok: true, message: "Notes are open, but I couldn't find how to view a note here." };
-    notes.showNote(inq, 'I');
-    const src = await waitNewFormTab(before);
-    if (!src) return { ok: true, message: `The ${mmdd(p.sourceDate)} note didn't open, so nothing was filled.` };
-    await sleep(800);
-    status('Showing the full form…');
-    await ensureFullForm(src);
-    await settle(src, 6000);
-    const answers = readAnswers(src);
-    // The form sits inside the chart's sub-tab (the one with the ✕); close that, not just the form.
-    status('Closing the note I read…');
-    if (!await closeViewed(src, notes, chart)) {
-      return { ok: true, message: `I read ${answers.size} answer(s), but couldn't close the ${mmdd(p.sourceDate)} note. Close it and try again; nothing was filled.` };
-    }
-    if (!answers.size) {
-      // For troubleshooting: what the fields look like (no values, just property names).
-      const all = src.query('field');
-      const sample = all.slice(0, 40).map(f => ({ xtype: f.xtype, name: f.name, itemId: f.itemId, answerId: f.answerId,
-        props: Object.keys(f).filter(k => typeof f[k] === 'string' && /EMRQ|answer|quest|resp/i.test(k + f[k])).slice(0, 8) }));
-      console.info('[WWP fill] no coded fields in the source note', { fields: all.length, sample });
-      return { ok: true, message: `The ${mmdd(p.sourceDate)} note had no answers I could read (${all.length} fields, none coded), so nothing was filled. Details are in the console (F12).` };
-    }
+    // 1. The other note's answers come with the request (read by the dashboard with HXHFORM R,
+    //    see caseload-data.js parseFormAnswers), so no tab opens here.
+    const answers = Array.isArray(p.answers) ? p.answers : [];
+    if (!answers.length) return { ok: true, message: `The ${mmdd(p.sourceDate)} note had no answers I could read, so nothing was filled.` };
 
     // 2. Open the new note.
     status('Opening Add Note Template…');
-    before = new Set(formTabs().map(c => c.id));
+    const before = new Set(formTabs().map(c => c.id));
     const win = await openTemplateDialog(notes);
     if (!win) return { ok: true, message: "Use Add > Add Note Template; I couldn't find it, so nothing was filled." };
     const r = await fillTemplate(win, p.disc, p.formCode, p.tag, p.noteDate);
@@ -494,23 +442,29 @@
     ensureFillCss();
     await ensureFullForm(ft);
     const filled = [], done = new Set();
-    const order = [...answers.entries()].sort((a, b) => (b[1].box - a[1].box));
+    const order = answers.slice().sort((x, y) => y.choice - x.choice);   // boxes first, in form order
     for (let pass = 0; pass < 6; pass++) {
-      const target = new Map(fieldKeys(ft).map(x => [x.key, x.f]));
+      const byCode = new Map(), byQ = new Map();
+      for (const f of qFields(ft)) {
+        const c = codeOf(f);
+        (byCode.get(c) || byCode.set(c, []).get(c)).push(f);
+        (byQ.get(c.slice(0, 15)) || byQ.set(c.slice(0, 15), []).get(c.slice(0, 15))).push(f);
+      }
       let n = 0;
-      for (const [key, { v, box }] of order) {
+      for (const a of order) {
+        const key = a.code;
         if (done.has(key)) continue;
-        const f = target.get(key);
-        if (!f || f.readOnly || (f.isDisabled && f.isDisabled())) continue;
+        const hit = applyAnswer(a, byCode, byQ);
+        if (!hit || hit.f.readOnly || (hit.f.isDisabled && hit.f.isDisabled())) continue;
         done.add(key);
-        const was = f.getValue();
-        if (same(was, v)) continue;
+        const was = hit.f.getValue();
+        if (same(was, hit.v)) continue;
         try {
-          f.setValue(v);                               // Ext fires change, so WellSky shows what depends on it
-          f.addCls('wwp-filled');
-          filled.push({ f, before: was });
+          hit.f.setValue(hit.v);                       // Ext fires change, so WellSky shows what depends on it
+          hit.f.addCls('wwp-filled');
+          filled.push({ f: hit.f, before: was });
           n++;
-          if (box) await sleep(150);
+          if (a.choice) await sleep(150);
         } catch (err) { done.delete(key); }
       }
       if (!n && pass) break;
@@ -518,7 +472,7 @@
       await ensureFullForm(ft);
       await settle(ft, 4000);
     }
-    const missing = answers.size - done.size;
+    const missing = answers.length - done.size;
     const label = `${p.sourceBy || 'another therapist'}'s ${mmdd(p.sourceDate)} note`;
     reviewBar(ft, filled, label);
     return { ok: true, message: `New note${p.noteDate ? ' for ' + mmdd(p.noteDate) : ''}: filled ${filled.length} field(s) from ${label}${missing ? `, ${missing} didn't match` : ''}. Review them (orange) before you sign; nothing is saved.` };
@@ -527,7 +481,7 @@
   document.addEventListener('wwp:cl4:ping', () => send('wwp:cl4:pong', { ok: true }));
 
   document.addEventListener('wwp:cl4:open', async e => {
-    const { lv6, account, mode, disc, formCode, tag, copySeq, noteDate, sourceSeq, sourceBy, sourceDate } = read(e);
+    const { lv6, account, mode, disc, formCode, tag, copySeq, noteDate, sourceBy, sourceDate, answers } = read(e);
     let { mrn } = read(e);
     try {
       if (!(window.Ext && window.HCS && HCS.viewport && HCS.view && HCS.view.Utils)) throw new Error('WellSky is still loading. Wait for the main screen and try again.');
@@ -536,7 +490,7 @@
       const notes = await openNotes(lv6, account, mrn);
       if (mode === 'fill') {
         await sleep(300);
-        send('wwp:cl4:opened', await fillFromNote(notes, { sourceSeq, sourceBy, sourceDate, noteDate, disc, formCode, tag }));
+        send('wwp:cl4:opened', await fillFromNote(notes, { answers, sourceBy, sourceDate, noteDate, disc, formCode, tag }));
         return;
       }
       if (mode !== 'add' && mode !== 'copy') { send('wwp:cl4:opened', { ok: true, message: 'Notes are open.' }); return; }

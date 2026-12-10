@@ -170,6 +170,45 @@
     return { note: null, skipped, other };
   }
 
+  /* ---------- WellSky: one note's answers (HXHFORM REQFLG R, what Notes sends to show a note read-only) ---------- */
+  // note: a parseNotes entry (date, time, formSeq = TMPSEQNUM); formCode like 'E50'.
+  function buildFormReadBody({ userId, token, facility, account, formCode, note }) {
+    return JSON.stringify({
+      name: 'HXHFORM', timeout: 300000,
+      data: { USERID: userId, PASSWD: token, REQFLG: 'R', FORMAPPL: 'EMR', FORMNSDL: 'NTE', FORMCODE: formCode, FORMSEQN: 1,
+        FORMDATE: String(note.date), FORMTIME: String(Number(note.time) > 9999 ? Math.floor(Number(note.time) / 100) : Number(note.time) || 0).padStart(4, '0'),
+        LEVEL6: Number(facility), ACCOUNT: Number(account), FORMNSEQ: Number(note.formSeq) || 0, LINKSEQ: 0, DRAFT: 'N' },
+    });
+  }
+  // JSONDATA's pieces join into the form: categories, then questions whose responses each carry a
+  // code (EMRQ + category 4 + question 7 + response 3 + …), a type (Radio, CheckBox, RadioDropDown,
+  // Comment, Text, Numeric, Date), Checked and Text. Answered responses only; dates, start/end
+  // times and the cosign category are left out (they belong to the new note).
+  // -> [{ code: 'EMRQ' + 14 digits, q: code without the response, type, text, desc, choice, cat }]
+  function parseFormAnswers(text) {
+    const j = typeof text === 'string' ? JSON.parse(text) : text;
+    if (j.RTRNCD && String(j.RTRNCD).trim()) throw new Error('HXHFORM error: ' + j.RTRNCD);
+    const items = JSON.parse('[' + asArray(j.JSONDATA).map(x => (x && x.JSON) || '').join('') + ']');
+    const out = [];
+    let cat = '';
+    for (const it of items) {
+      if (it.Type === 'Category') { cat = String(it.Desc || '').trim(); continue; }
+      if (it.Type !== 'Question' || !it.Response || /cosign|signature/i.test(cat)) continue;
+      const R = it.Response;
+      for (let k = 0; k < (it.RespCount || 0); k++) {
+        const type = String(R.Type[k] || ''), m = /EMRQ\d{14}/.exec(R.Code[k] || '');
+        if (!m || /^date$/i.test(type)) continue;
+        const desc = String(R.Desc[k] || '').trim();
+        if (/^(start|end|stop)\s*time/i.test(desc)) continue;
+        const txt = R.Text[k] == null ? '' : String(R.Text[k]);
+        const choice = /radio|check/i.test(type);
+        if (choice ? !R.Checked[k] : txt.trim() === '') continue;
+        out.push({ code: m[0], q: m[0].slice(0, 15), type, text: choice ? '' : txt, desc, choice, cat });
+      }
+    }
+    return out;
+  }
+
   // Who wrote a note, short: the WellSky username (ENTERBY, like JKELLEY) when it looks like
   // one, otherwise the name in parentheses, "(Jacob Kelley)".
   function writer(n) {
@@ -268,7 +307,7 @@
   const api = {
     LISTS, LIST_LABEL, USER_DISCIPLINES, FORMS, SUPERVISION,
     disciplineFromText, listFor, writer, ymd, addDays, daysBetween, mmdd, easter, holidays, holidayName, isWorkDay,
-    buildNotesBody, parseNotes, buildChargesBody, parseCharges, chargedDates, copySource,
+    buildNotesBody, parseNotes, buildFormReadBody, parseFormAnswers, buildChargesBody, parseCharges, chargedDates, copySource,
     needsEval, onList, typeMatch, patientStatus, buildList, missingText,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
