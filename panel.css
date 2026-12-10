@@ -355,7 +355,7 @@ td.tot { font-weight: 600; border-left: 1px solid var(--line); }
 .caseload .cl-day { display: inline-block; margin: 0 3px 2px 0; padding: 0 4px; border: 0; border-radius: 3px; background: var(--flag); color: var(--short); font-size: 11px; line-height: inherit; }
 .caseload button.cl-day:hover, .caseload button.cl-day:focus-visible { background: var(--short); color: #fff; }
 .caseload .cl-missed { position: relative; }
-.caseload .cl-menu { position: absolute; z-index: 5; top: 100%; left: 0; display: flex; flex-direction: column; gap: 4px; width: 230px; padding: 8px; border: 1px solid var(--line); border-radius: 4px; background: #fff; box-shadow: 0 4px 14px rgba(0, 0, 0, .18); text-align: left; }
+.caseload .cl-menu { position: absolute; z-index: 5; top: 100%; right: 0; display: flex; flex-direction: column; gap: 4px; width: 230px; padding: 8px; border: 1px solid var(--line); border-radius: 4px; background: #fff; box-shadow: 0 4px 14px rgba(0, 0, 0, .18); text-align: left; }
 .caseload .cl-menu.up { top: auto; bottom: 100%; }
 .caseload .cl-menu b { font-size: 12px; }
 .caseload .cl-menu button { padding: 3px 8px; border: 1px solid var(--chrome); border-radius: 3px; background: #fff; color: var(--chrome); font-size: 12px; text-align: left; }
@@ -363,6 +363,7 @@ td.tot { font-weight: 600; border-left: 1px solid var(--line); }
 .caseload .cl-menu .cl-link { border-color: transparent; text-decoration: underline; }
 .caseload .cl-menu .cl-sub { white-space: normal; }
 .caseload .cl-pt { white-space: nowrap; }
+.caseload .cl-by { font-size: 11px; font-weight: 600; color: var(--ink); white-space: nowrap; }
 .caseload .cl-acts { display: inline-flex; gap: 3px; margin-left: 6px; vertical-align: middle; }
 .caseload .cl-ico { padding: 0 5px; border: 1px solid #b9c6d3; border-radius: 3px; background: #fff; color: var(--chrome); font-size: 11px; line-height: 16px; white-space: nowrap; }
 .caseload .cl-ico:hover, .caseload .cl-ico:focus-visible { border-color: var(--chrome); background: var(--chrome); color: #fff; }

@@ -164,6 +164,14 @@
     return { note: null, skipped };
   }
 
+  // Who wrote a note, short: the WellSky username (ENTERBY, like JKELLEY) when it looks like
+  // one, otherwise the name in parentheses, "(Jacob Kelley)".
+  function writer(n) {
+    const id = String(n?.byId || '').trim();
+    if (id && /^[A-Z][A-Z0-9._-]{1,19}$/i.test(id)) return id.toUpperCase();
+    return n?.by ? `(${n.by})` : '';
+  }
+
   const needsEval = (row, list) => !!(row[list]?.order && row[list].order.active && !row[list].evalDate);
   // On the list: picked up on caseload, or ordered and not evaluated yet. "?" (pickup
   // unknown) counts too, so nobody falls off because a lookup failed.
@@ -193,6 +201,7 @@
       written: todays.length > 0,
       writtenBy: [...new Set(todays.map(e => e.by ? `${e.by}${e.disc ? ' (' + e.disc + ')' : ''}` : '').filter(Boolean))],
       todayForms: todays.map(e => e.form),
+      writers: [...new Set(todays.map(writer).filter(Boolean))],
       lastNote: events.length ? events[events.length - 1] : null,
       // Newest daily note with charges (not a refusal), for Copy.
       lastDaily: copySource(notes, list, addDays(today, 1), opts.charges ? chargedDates(opts.charges, list) : null).note,
@@ -249,7 +258,7 @@
 
   const api = {
     LISTS, LIST_LABEL, USER_DISCIPLINES, FORMS, SUPERVISION,
-    disciplineFromText, listFor, ymd, addDays, daysBetween, mmdd, easter, holidays, holidayName, isWorkDay,
+    disciplineFromText, listFor, writer, ymd, addDays, daysBetween, mmdd, easter, holidays, holidayName, isWorkDay,
     buildNotesBody, parseNotes, buildChargesBody, parseCharges, chargedDates, copySource,
     needsEval, onList, typeMatch, patientStatus, buildList, missingText,
   };
