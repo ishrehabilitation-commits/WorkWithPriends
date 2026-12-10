@@ -100,7 +100,7 @@
     function rebuild() {
       if (!state.census) return;
       state.items = CL.buildList(state.census.patients, state.list, state.notes,
-        { today: today(), lookbackDays: prefs.lookback, typePref: prefs.typePref, chargesByAcct: state.charges });
+        { today: today(), lookbackDays: prefs.lookback, typePref: prefs.typePref, chargesByAcct: state.charges, userId: state.user?.userId });
     }
 
     const FILTERS = {
@@ -135,7 +135,10 @@
       if (i.written) return `<span class="cl-tag ok" title="${esc([...i.writtenBy, ...i.todayForms].join(' · '))}">✓ Written</span>`
         + (i.writers.length ? ` <span class="cl-by">${esc(i.writers.join(', '))}</span>` : '');
       const tag = i.workDay ? '<span class="cl-tag todo">Not yet</span>' : `<span class="cl-muted">${esc(CL.holidayName(today()) || 'Weekend')}</span>`;
-      const copy = i.lastDaily ? `<button type="button" class="cl-ico" data-copy="${acct}" title="Copy the ${esc(CL.mmdd(i.lastDaily.date))} note (${esc(i.lastDaily.by)}) into a new note for today">⧉ ${esc(CL.mmdd(i.lastDaily.date))}</button>` : '';
+      // WellSky only copies your own notes, so ⧉ is your last one; a newer note by someone else is mentioned.
+      const newer = i.lastOther && (!i.lastDaily || i.lastOther.date > i.lastDaily.date)
+        ? ` The newest note is ${CL.writer(i.lastOther)}'s ${CL.mmdd(i.lastOther.date)}; WellSky only copies your own.` : '';
+      const copy = i.lastDaily ? `<button type="button" class="cl-ico${newer ? ' older' : ''}" data-copy="${acct}" title="${esc(`Copy your ${CL.mmdd(i.lastDaily.date)} note into a new note for today.${newer}`)}">⧉ ${esc(CL.mmdd(i.lastDaily.date))}</button>` : '';
       return `${tag}<span class="cl-acts">${copy}<button type="button" class="cl-ico" data-add="${acct}" title="Open a new ${esc(f.dailyName)}">+ New</button></span>`;
     }
 
@@ -213,7 +216,7 @@
       const u = state.user;
       const detected = u && CL.disciplineFromText(u.bppid || u.userClass);
       $('.cl-who').textContent = u?.userId
-        ? `${u.userId}${u.bppid ? ` · WellSky discipline: ${u.bppid}` : ''}${detected && detected !== prefs.disc ? ` (detected ${detected})` : ''}`
+        ? `${u.userId}${u.bppid && /[a-z]/i.test(u.bppid) ? ` · WellSky discipline: ${u.bppid}` : ''}${detected && detected !== prefs.disc ? ` (detected ${detected})` : ''}`
         : '';
     }
 
@@ -344,16 +347,17 @@
       const i = state.items.find(x => x.acct === acct);
       if (!i) return;
       closeMenu();
-      const { note, skipped } = CL.copySource(state.notes.get(acct), state.list,  day,
-        state.charges.has(acct) ? CL.chargedDates(state.charges.get(acct), state.list) : null);
+      const { note, skipped, other } = CL.copySource(state.notes.get(acct), state.list, day,
+        state.charges.has(acct) ? CL.chargedDates(state.charges.get(acct), state.list) : null, state.user?.userId);
       if (!note) { openChart(acct, 'add', { noteDate: day }); return; }
       const menu = document.createElement('div');
       menu.className = 'cl-menu';
       menu.setAttribute('role', 'dialog');
       menu.innerHTML = `<b>${esc(i.name)}: note for ${esc(CL.mmdd(day))}</b>
-        <button type="button" data-m="copy">Copy the ${esc(CL.mmdd(note.date))} note${note.by ? ` (${esc(note.by)}${note.disc ? ', ' + esc(note.disc) : ''})` : ''}</button>
+        <button type="button" data-m="copy">Copy your ${esc(CL.mmdd(note.date))} note</button>
         <button type="button" data-m="add">New note</button>
         <button type="button" data-m="cancel" class="cl-link">Cancel</button>
+        ${other && other.date > note.date ? `<div class="cl-sub">${esc(CL.writer(other))}'s ${esc(CL.mmdd(other.date))} note is newer, but WellSky only copies your own.</div>` : ''}
         ${skipped.length ? `<div class="cl-sub">Skipped ${esc(skipped.map(CL.mmdd).join(', '))}: no charges (refusal).</div>` : ''}
         ${state.charges.has(acct) ? '' : `<div class="cl-sub">Charges didn't load, so refusal notes couldn't be skipped.</div>`}`;
       menu.addEventListener('click', ev => {

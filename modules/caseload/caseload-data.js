@@ -151,17 +151,23 @@
    * The note to copy for a new note dated `before`: the newest daily note (tag DLY) of this
    * list dated before it, skipping days with no charges (refusals). charged = chargedDates(...),
    * or null when charges couldn't load (then nothing is skipped).
-   * -> { note, skipped: [dates passed over for having no charges] }
+   * mine: the user's WellSky ID. WellSky only lets you copy a note you wrote yourself, so
+   * when it's given only the user's own notes count; `other` is then a newer charged note
+   * someone else wrote (to say why it isn't offered).
+   * -> { note, skipped: [dates passed over for having no charges], other }
    */
-  function copySource(notes, list, before, charged) {
+  function copySource(notes, list, before, charged, mine) {
     const skipped = [];
+    const me = String(mine || '').trim().toUpperCase();
+    let other = null;
     const newestFirst = [...(notes || [])].sort((a, b) => b.date - a.date || (b.time || 0) - (a.time || 0));
     for (const n of newestFirst) {
       if (n.list !== list || n.tag !== 'DLY' || !n.seq || n.date >= before) continue;
       if (charged && !charged.has(n.date)) { if (!skipped.includes(n.date)) skipped.push(n.date); continue; }
-      return { note: n, skipped };
+      if (me && String(n.byId || '').trim().toUpperCase() !== me) { other = other || n; continue; }
+      return { note: n, skipped, other };
     }
-    return { note: null, skipped };
+    return { note: null, skipped, other };
   }
 
   // Who wrote a note, short: the WellSky username (ENTERBY, like JKELLEY) when it looks like
@@ -182,7 +188,7 @@
   /**
    * One patient's status on a list.
    *   notes  this patient's notes (parseNotes), any discipline; only this list's are used
-   *   opts   { today: ymd, lookbackDays, charges } (charges: parseCharges result, or null if unknown)
+   *   opts   { today: ymd, lookbackDays, charges, userId } (userId: Copy only offers the user's own notes) (charges: parseCharges result, or null if unknown)
    */
   function patientStatus(row, list, notes, opts) {
     const today = opts.today, x = row[list] || {};
@@ -204,7 +210,10 @@
       writers: [...new Set(todays.map(writer).filter(Boolean))],
       lastNote: events.length ? events[events.length - 1] : null,
       // Newest daily note with charges (not a refusal), for Copy.
-      lastDaily: copySource(notes, list, addDays(today, 1), opts.charges ? chargedDates(opts.charges, list) : null).note,
+      ...(() => {
+        const c = copySource(notes, list, addDays(today, 1), opts.charges ? chargedDates(opts.charges, list) : null, opts.userId);
+        return { lastDaily: c.note, lastOther: c.other };
+      })(),
       missing: [],
       workDay: isWorkDay(today),
     };

@@ -101,7 +101,8 @@ picker in the header applies to every tab.
   **+ New** / **+ Eval** opens the chart's Notes, uses Add > **Add Note
   Template**, picks the form and your discipline (Physical Therapy Note - LTCH [E50] / eval E79, OT
   L84 / E81, SLP Daily Session Note S90 / S80) and presses Open. **⧉ m/d**
-  selects the last daily note with charges (refusal notes, with no charges on
+  selects your own last daily note with charges (WellSky only copies a
+  note you wrote; a newer note by someone else is named in the tooltip) (refusal notes, with no charges on
   that list in HOHCCHG, are skipped) and presses WellSky's Copy. Click a red
   missed day to start a note dated that day: if there's an earlier charged
   daily note it offers **Copy** that note or **New note**, otherwise it opens a
