@@ -313,16 +313,16 @@
 
     // ---------- open chart / add note (bridge.js in the page) ----------
     let opening = false;
-    document.addEventListener('wwp:cl5:status', e => {
+    document.addEventListener('wwp:cl6:status', e => {
       try { const { msg, err } = JSON.parse(e.detail); if (opening && msg) { setStatus(msg, err); ctx.toast(msg, err); } } catch { /* not ours */ }
     });
     // Is bridge.js answering in the page? A WellSky page that was open before an update
     // doesn't have it, so ask the background to add it.
     const ping = (ms = 500) => new Promise(resolve => {
-      const on = () => { clearTimeout(t); document.removeEventListener('wwp:cl5:pong', on); resolve(true); };
-      const t = setTimeout(() => { document.removeEventListener('wwp:cl5:pong', on); resolve(false); }, ms);
-      document.addEventListener('wwp:cl5:pong', on);
-      document.dispatchEvent(new CustomEvent('wwp:cl5:ping'));
+      const on = () => { clearTimeout(t); document.removeEventListener('wwp:cl6:pong', on); resolve(true); };
+      const t = setTimeout(() => { document.removeEventListener('wwp:cl6:pong', on); resolve(false); }, ms);
+      document.addEventListener('wwp:cl6:pong', on);
+      document.dispatchEvent(new CustomEvent('wwp:cl6:ping'));
     });
     async function ensureBridge() {
       if (await ping()) return true;
@@ -336,7 +336,7 @@
     const MIN_WELLSKY = 760;
     let docked = false;
     const panelWidth = () => Math.ceil(view.closest('.panel')?.getBoundingClientRect().width || 780);
-    const dock = px => document.dispatchEvent(new CustomEvent('wwp:cl5:dock', { detail: JSON.stringify({ px }) }));
+    const dock = px => document.dispatchEvent(new CustomEvent('wwp:cl6:dock', { detail: JSON.stringify({ px }) }));
     function makeRoom() {
       if (prefs.beside !== false && window.innerWidth - panelWidth() >= MIN_WELLSKY) {
         dock(panelWidth()); docked = true; return;
@@ -450,9 +450,9 @@
       }
       setStatus(`${i.name}: opening${opt.noteDate ? ` a note for ${CL.mmdd(opt.noteDate)}` : ''}…`);
       const done = new Promise(resolve => {
-        const t = setTimeout(() => { document.removeEventListener('wwp:cl5:opened', on); resolve({ ok: false, error: 'WellSky took too long to open the chart. Try again.' }); }, mode === 'fill' ? 120000 : 60000);
-        const on = e => { clearTimeout(t); document.removeEventListener('wwp:cl5:opened', on); try { resolve(JSON.parse(e.detail)); } catch { resolve({ ok: false, error: 'No answer from WellSky.' }); } };
-        document.addEventListener('wwp:cl5:opened', on);
+        const t = setTimeout(() => { document.removeEventListener('wwp:cl6:opened', on); resolve({ ok: false, error: 'WellSky took too long to open the chart. Try again.' }); }, mode === 'fill' ? 120000 : 60000);
+        const on = e => { clearTimeout(t); document.removeEventListener('wwp:cl6:opened', on); try { resolve(JSON.parse(e.detail)); } catch { resolve({ ok: false, error: 'No answer from WellSky.' }); } };
+        document.addEventListener('wwp:cl6:opened', on);
       });
       // Another therapist's note: read its answers here (HXHFORM R, as Notes does to show it).
       let answers = null;
@@ -476,7 +476,7 @@
       const f = CL.FORMS[state.list];
       // A missed day is always a daily note, even for a patient whose eval is due.
       const isEval = i.needsEval && !opt.noteDate;
-      document.dispatchEvent(new CustomEvent('wwp:cl5:open', { detail: JSON.stringify({
+      document.dispatchEvent(new CustomEvent('wwp:cl6:open', { detail: JSON.stringify({
         lv6: state.facility, account: acct, mrn: i.row.mrn || '', mode, disc: prefs.disc,
         formCode: isEval ? f.eval : f.daily, tag: isEval ? 'ADM' : 'DLY',
         copySeq: mode === 'copy' ? (opt.copySeq ?? i.lastDaily?.seq) : null, noteDate: opt.noteDate || null,

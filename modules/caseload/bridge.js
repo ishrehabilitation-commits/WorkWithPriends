@@ -8,10 +8,10 @@
  *         (HXHFORM REQFLG C), picking your discipline when asked
  * Nothing is saved here; the therapist writes and saves the note. When a step
  * can't be found it stops and says what to click.
- * Events are "wwp:cl5:*" (bump the number whenever this file changes): a page that was open before an update can still hold an
- * older bridge listening on "wwp:cl:*" … "wwp:cl4:*", and both answering opened two notes.
- *   wwp:cl5:open {lv6, account, mrn, mode, disc, formCode, tag, copySeq, noteDate}
- *     -> wwp:cl5:status {msg, err} …, wwp:cl5:opened {ok, error, message}
+ * Events are "wwp:cl6:*" (bump the number whenever this file changes): a page that was open before an update can still hold an
+ * older bridge listening on "wwp:cl:*" … "wwp:cl5:*", and both answering opened two notes.
+ *   wwp:cl6:open {lv6, account, mrn, mode, disc, formCode, tag, copySeq, noteDate}
+ *     -> wwp:cl6:status {msg, err} …, wwp:cl6:opened {ok, error, message}
  *     noteDate (YYYYMMDD, optional): the date for the new note (a missed day). Add sets it
  *     in Add Note Template; Copy sets it in a picker if WellSky shows one with a date.
  *   mode 'fill' {answers, sourceBy, sourceDate}: WellSky only copies your own notes, so the
@@ -19,15 +19,15 @@
  *     new note (Add Note Template, noteDate) and fills the fields with the same answer codes.
  *     Every filled field is highlighted, and a review bar steps through them and can undo
  *     them all. Nothing is saved: the therapist reviews, edits and signs.
- *   wwp:cl5:dock {px}: shrink WellSky's screen so the dashboard (px wide, on the right)
+ *   wwp:cl6:dock {px}: shrink WellSky's screen so the dashboard (px wide, on the right)
  *     sits beside it instead of over it. px 0 gives WellSky the whole window back.
  * Same chart-opening steps as modules/gg/navigator.js, but it doesn't wait for
  * notes to exist (a new patient has none).
  */
 (() => {
   // Loaded once per page; the dashboard may inject it again after an update.
-  if (window.__wwpCaseloadBridge5) return;
-  window.__wwpCaseloadBridge5 = true;
+  if (window.__wwpCaseloadBridge6) return;
+  window.__wwpCaseloadBridge6 = true;
   const send = (type, detail) => document.dispatchEvent(new CustomEvent(type, { detail: JSON.stringify(detail) }));
   const read = e => { try { return JSON.parse(e.detail); } catch (err) { return {}; } };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -40,7 +40,7 @@
     return null;
   }
   const mmdd = n => { n = Number(n); return n ? `${Math.floor(n / 100) % 100}/${n % 100}` : ''; };
-  const status = (msg, err) => send('wwp:cl5:status', { msg, err: !!err });
+  const status = (msg, err) => send('wwp:cl6:status', { msg, err: !!err });
 
   const load = (model, params) => new Promise((resolve, reject) => HCS.load(model, {
     params,
@@ -285,7 +285,7 @@
     return true;
   }
   window.addEventListener('resize', () => { if (dockPx) setTimeout(applyDock, 150); });
-  document.addEventListener('wwp:cl5:dock', e => {
+  document.addEventListener('wwp:cl6:dock', e => {
     const was = dockPx;
     dockPx = Math.max(0, Number(read(e).px) || 0);
     if (dockPx || was) { try { applyDock(); } catch (err) { /* WellSky not ready */ } }
@@ -311,8 +311,14 @@
     if (!m) for (const k of Object.keys(f)) { const v = f[k]; if (typeof v === 'string' && (m = CODE_RX.exec(v))) break; }
     return (f.__wwpCode = m ? m[0] : '');
   }
-  const qFields = ft => ft.query('field').filter(f => codeOf(f) && f.getValue && f.setValue &&
-    !SKIP_XTYPES.test(f.xtype || '') && !/cosign|signature/i.test((f.up('[isFormCategory]') || {}).title || ''));
+  const catOf = f => String((f.up('[isFormCategory]') || {}).title || '');
+  const formFields = ft => ft.query('field').filter(f => f.getValue && f.setValue &&
+    !SKIP_XTYPES.test(f.xtype || '') && !/cosign|signature/i.test(catOf(f)) &&
+    !/cosign|supervising therapist/i.test(((f.up('fieldset') || {}).title) || ''));
+  const qFields = ft => formFields(ft).filter(f => codeOf(f));
+  // What the form shows: the question (the fieldset's title) and the answer (box label or field label).
+  const lbl = x => String(x == null ? '' : x).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').replace(/\s*:\s*$/, '').trim().toLowerCase();
+  const labelsOf = f => ({ q: lbl((f.up('fieldset') || {}).title), r: lbl(f.boxLabel || f.fieldLabel), cat: lbl(catOf(f)) });
   const isBox = f => /checkbox|radio/i.test(f.xtype || '') && !/group/i.test(f.xtype || '');
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -400,9 +406,18 @@
   // Set one answer on the new note. Radios and checkboxes are their own fields (one code each);
   // a RadioDropDown is one dropdown per question whose options carry the response codes.
   const norm = x => String(x == null ? '' : x).replace(/\s+/g, ' ').trim().toLowerCase();
-  function applyAnswer(a, byCode, byQ) {
+  // Fields with the answer's code, or else with the same question and answer labels (the new note's
+  // fields may carry no code). When labels repeat, the one in the answer's category wins.
+  function pickByLabel(list, a) {
+    if (!list || !list.length) return [];
+    const cat = lbl(a.cat);
+    const inCat = list.filter(f => labelsOf(f).cat === cat);
+    return inCat.length ? inCat : list;
+  }
+  function applyAnswer(a, byCode, byQ, byLbl, byQLbl) {
     if (/dropdown|combo|select/i.test(a.type)) {
-      for (const f of byQ.get(a.q) || []) {
+      const combos = (byQ.get(a.q) || []).concat(pickByLabel((byQLbl.get(lbl(a.question)) || []).filter(f => f.getStore), a));
+      for (const f of combos) {
         const st = f.getStore && f.getStore();
         if (!st || !st.getRange) continue;
         const rec = st.getRange().find(r => String(r.get('Code') || r.get('CODE') || '').indexOf(a.code) === 0) ||
@@ -411,7 +426,10 @@
       }
       return null;
     }
-    const fs = (byCode.get(a.code) || []).filter(f => a.choice ? isBox(f) : !isBox(f));
+    const fit = f => a.choice ? isBox(f) : !isBox(f) && !f.getStore;
+    let fs = (byCode.get(a.code) || []).filter(fit);
+    if (!fs.length) fs = pickByLabel((byLbl.get(`${lbl(a.question)}|${lbl(a.desc)}`) || []).filter(fit), a);
+    if (!fs.length && !a.choice) fs = pickByLabel((byLbl.get(`${lbl(a.question)}|`) || []).filter(fit), a);
     const f = fs[0];
     if (!f) return null;
     if (a.choice) return { f, v: true };
@@ -444,17 +462,22 @@
     const filled = [], done = new Set();
     const order = answers.slice().sort((x, y) => y.choice - x.choice);   // boxes first, in form order
     for (let pass = 0; pass < 6; pass++) {
-      const byCode = new Map(), byQ = new Map();
-      for (const f of qFields(ft)) {
+      const byCode = new Map(), byQ = new Map(), byLbl = new Map(), byQLbl = new Map();
+      const add = (m, k, f) => (m.get(k) || m.set(k, []).get(k)).push(f);
+      const fields = formFields(ft);
+      for (const f of fields) {
         const c = codeOf(f);
-        (byCode.get(c) || byCode.set(c, []).get(c)).push(f);
-        (byQ.get(c.slice(0, 15)) || byQ.set(c.slice(0, 15), []).get(c.slice(0, 15))).push(f);
+        if (c) { add(byCode, c, f); add(byQ, c.slice(0, 15), f); }
+        const L = labelsOf(f);
+        if (L.q) { add(byLbl, `${L.q}|${L.r}`, f); add(byQLbl, L.q, f); }
       }
+      if (!pass) console.info('[WWP fill] new note', { fields: fields.length, coded: byCode.size, questions: byQLbl.size,
+        sample: fields.slice(0, 12).map(f => ({ xtype: f.xtype, name: f.name, answerId: f.answerId, ...labelsOf(f) })) });
       let n = 0;
       for (const a of order) {
         const key = a.code;
         if (done.has(key)) continue;
-        const hit = applyAnswer(a, byCode, byQ);
+        const hit = applyAnswer(a, byCode, byQ, byLbl, byQLbl);
         if (!hit || hit.f.readOnly || (hit.f.isDisabled && hit.f.isDisabled())) continue;
         done.add(key);
         const was = hit.f.getValue();
@@ -478,9 +501,9 @@
     return { ok: true, message: `New note${p.noteDate ? ' for ' + mmdd(p.noteDate) : ''}: filled ${filled.length} field(s) from ${label}${missing ? `, ${missing} didn't match` : ''}. Review them (orange) before you sign; nothing is saved.` };
   }
 
-  document.addEventListener('wwp:cl5:ping', () => send('wwp:cl5:pong', { ok: true }));
+  document.addEventListener('wwp:cl6:ping', () => send('wwp:cl6:pong', { ok: true }));
 
-  document.addEventListener('wwp:cl5:open', async e => {
+  document.addEventListener('wwp:cl6:open', async e => {
     const { lv6, account, mode, disc, formCode, tag, copySeq, noteDate, sourceBy, sourceDate, answers } = read(e);
     let { mrn } = read(e);
     try {
@@ -490,16 +513,16 @@
       const notes = await openNotes(lv6, account, mrn);
       if (mode === 'fill') {
         await sleep(300);
-        send('wwp:cl5:opened', await fillFromNote(notes, { answers, sourceBy, sourceDate, noteDate, disc, formCode, tag }));
+        send('wwp:cl6:opened', await fillFromNote(notes, { answers, sourceBy, sourceDate, noteDate, disc, formCode, tag }));
         return;
       }
-      if (mode !== 'add' && mode !== 'copy') { send('wwp:cl5:opened', { ok: true, message: 'Notes are open.' }); return; }
+      if (mode !== 'add' && mode !== 'copy') { send('wwp:cl6:opened', { ok: true, message: 'Notes are open.' }); return; }
       await sleep(300);
       const grid = notes.down('#notesGrid');
       if (mode === 'copy') {
         const st = grid.getStore();
         const rec = st.findBy(r => String(r.get('NOTESEQ')) === String(copySeq));
-        if (rec < 0) { send('wwp:cl5:opened', { ok: true, message: "Notes are open, but that note isn't in the list. Select it and click Copy." }); return; }
+        if (rec < 0) { send('wwp:cl6:opened', { ok: true, message: "Notes are open, but that note isn't in the list. Select it and click Copy." }); return; }
         const r = st.getAt(rec);
         grid.getSelectionModel().select(r);
         grid.getView().focusRow && grid.getView().focusRow(r);
@@ -508,26 +531,26 @@
       if (mode === 'add') {
         status('Opening Add Note Template…');
         const win = await openTemplateDialog(notes);
-        if (!win) { send('wwp:cl5:opened', { ok: true, message: "Notes are open. Use Add > Add Note Template; I couldn't find it." }); return; }
+        if (!win) { send('wwp:cl6:opened', { ok: true, message: "Notes are open. Use Add > Add Note Template; I couldn't find it." }); return; }
         const r = await fillTemplate(win, disc, formCode, tag, noteDate);
         const message = r.dateMissed ? `Set the Date to ${mmdd(noteDate)} in Add Note Template, then Open.`
           : r.opened ? `The note${noteDate ? ' for ' + mmdd(noteDate) : ''} is opening.`
           : !r.form ? 'Pick the form in Add Note Template, then Open.'
           : `Check ${[...(r.disc ? [] : ['Discipline']), ...(r.missing || [])].join(', ') || 'the fields'} in Add Note Template, then Open.`;
-        send('wwp:cl5:opened', { ok: true, message });
+        send('wwp:cl6:opened', { ok: true, message });
         return;
       }
       const ctl = await waitFor(() => { const c = findCopy(notes); return c && !c.isDisabled() ? c : null; }, 4000);
-      if (!ctl) { send('wwp:cl5:opened', { ok: true, message: "Notes are open with the note selected. Click Copy; I couldn't find the button." }); return; }
+      if (!ctl) { send('wwp:cl6:opened', { ok: true, message: "Notes are open with the note selected. Click Copy; I couldn't find the button." }); return; }
       status('Copying the last note…');
       const before = new Set(visibleWindows().map(w => w.id));
       press(ctl, notes, 'C');
       const r = await handlePickers(before, disc, null, noteDate).catch(() => ({}));
       const dateNote = noteDate && !r.date ? ` Change its date to ${mmdd(noteDate)} before you save.` : '';
       const message = (r.pressed || !r.window ? 'The copied note is opening.' : `Pick ${r.disc ? 'OK' : 'your discipline'} to finish.`) + dateNote;
-      send('wwp:cl5:opened', { ok: true, message });
+      send('wwp:cl6:opened', { ok: true, message });
     } catch (err) {
-      send('wwp:cl5:opened', { ok: false, error: err.message });
+      send('wwp:cl6:opened', { ok: false, error: err.message });
     }
   });
 })();
