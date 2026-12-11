@@ -184,7 +184,8 @@
   // code (EMRQ + category 4 + question 7 + response 3 + …), a type (Radio, CheckBox, RadioDropDown,
   // Comment, Text, Numeric, Date), Checked and Text. Answered responses only; dates, start/end
   // times and the cosign category are left out (they belong to the new note).
-  // -> [{ code: 'EMRQ' + 14 digits, q: code without the response, type, text, desc, choice, cat }]
+  // -> [{ code: 'EMRQ' + 14 digits, q: code without the response, type, text, desc, choice, cat, question }]
+  //    (question/desc/cat are the labels the form shows, for matching fields that carry no code)
   function parseFormAnswers(text) {
     const j = typeof text === 'string' ? JSON.parse(text) : text;
     if (j.RTRNCD && String(j.RTRNCD).trim()) throw new Error('HXHFORM error: ' + j.RTRNCD);
@@ -203,7 +204,7 @@
         const txt = R.Text[k] == null ? '' : String(R.Text[k]);
         const choice = /radio|check/i.test(type);
         if (choice ? !R.Checked[k] : txt.trim() === '') continue;
-        out.push({ code: m[0], q: m[0].slice(0, 15), type, text: choice ? '' : txt, desc, choice, cat });
+        out.push({ code: m[0], q: m[0].slice(0, 15), type, text: choice ? '' : txt, desc, choice, cat, question: String(it.Desc || '').trim() });
       }
     }
     return out;
