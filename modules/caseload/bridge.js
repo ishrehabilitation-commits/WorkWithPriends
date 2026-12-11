@@ -8,10 +8,10 @@
  *         (HXHFORM REQFLG C), picking your discipline when asked
  * Nothing is saved here; the therapist writes and saves the note. When a step
  * can't be found it stops and says what to click.
- * Events are "wwp:cl6:*" (bump the number whenever this file changes): a page that was open before an update can still hold an
- * older bridge listening on "wwp:cl:*" … "wwp:cl5:*", and both answering opened two notes.
- *   wwp:cl6:open {lv6, account, mrn, mode, disc, formCode, tag, copySeq, noteDate}
- *     -> wwp:cl6:status {msg, err} …, wwp:cl6:opened {ok, error, message}
+ * Events are "wwp:cl7:*" (bump the number whenever this file changes): a page that was open before an update can still hold an
+ * older bridge listening on "wwp:cl:*" … "wwp:cl6:*", and both answering opened two notes.
+ *   wwp:cl7:open {lv6, account, mrn, mode, disc, formCode, tag, copySeq, noteDate}
+ *     -> wwp:cl7:status {msg, err} …, wwp:cl7:opened {ok, error, message}
  *     noteDate (YYYYMMDD, optional): the date for the new note (a missed day). Add sets it
  *     in Add Note Template; Copy sets it in a picker if WellSky shows one with a date.
  *   mode 'fill' {answers, sourceBy, sourceDate}: WellSky only copies your own notes, so the
@@ -19,15 +19,15 @@
  *     new note (Add Note Template, noteDate) and fills the fields with the same answer codes.
  *     Every filled field is highlighted, and a review bar steps through them and can undo
  *     them all. Nothing is saved: the therapist reviews, edits and signs.
- *   wwp:cl6:dock {px}: shrink WellSky's screen so the dashboard (px wide, on the right)
+ *   wwp:cl7:dock {px}: shrink WellSky's screen so the dashboard (px wide, on the right)
  *     sits beside it instead of over it. px 0 gives WellSky the whole window back.
  * Same chart-opening steps as modules/gg/navigator.js, but it doesn't wait for
  * notes to exist (a new patient has none).
  */
 (() => {
   // Loaded once per page; the dashboard may inject it again after an update.
-  if (window.__wwpCaseloadBridge6) return;
-  window.__wwpCaseloadBridge6 = true;
+  if (window.__wwpCaseloadBridge7) return;
+  window.__wwpCaseloadBridge7 = true;
   const send = (type, detail) => document.dispatchEvent(new CustomEvent(type, { detail: JSON.stringify(detail) }));
   const read = e => { try { return JSON.parse(e.detail); } catch (err) { return {}; } };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -40,7 +40,7 @@
     return null;
   }
   const mmdd = n => { n = Number(n); return n ? `${Math.floor(n / 100) % 100}/${n % 100}` : ''; };
-  const status = (msg, err) => send('wwp:cl6:status', { msg, err: !!err });
+  const status = (msg, err) => send('wwp:cl7:status', { msg, err: !!err });
 
   const load = (model, params) => new Promise((resolve, reject) => HCS.load(model, {
     params,
@@ -285,7 +285,7 @@
     return true;
   }
   window.addEventListener('resize', () => { if (dockPx) setTimeout(applyDock, 150); });
-  document.addEventListener('wwp:cl6:dock', e => {
+  document.addEventListener('wwp:cl7:dock', e => {
     const was = dockPx;
     dockPx = Math.max(0, Number(read(e).px) || 0);
     if (dockPx || was) { try { applyDock(); } catch (err) { /* WellSky not ready */ } }
@@ -311,32 +311,72 @@
     if (!m) for (const k of Object.keys(f)) { const v = f[k]; if (typeof v === 'string' && (m = CODE_RX.exec(v))) break; }
     return (f.__wwpCode = m ? m[0] : '');
   }
-  const catOf = f => String((f.up('[isFormCategory]') || {}).title || '');
-  const formFields = ft => ft.query('field').filter(f => f.getValue && f.setValue &&
+  // WellSky renders the note's categories and questions into the form panel's body, but they
+  // aren't always children of the tab in Ext's own tree (ft.query('field') found none). So the
+  // page is the source of truth: fields, fieldsets and categories are found from their elements.
+  const cmpOf = el => (el && el.id && window.Ext && Ext.getCmp(el.id)) || null;
+  const formPanelOf = ft => cmpOf(ft.el && ft.el.dom.querySelector('.hcs-form-panel[id]')) ||
+    (ft.down && ft.down('HCSclinicalformpanel')) || null;
+  // Categories are the panels straight inside the form panel ("PT Session Information", …).
+  function catPanels(ft) {
+    const fp = formPanelOf(ft);
+    const inner = fp && document.getElementById(fp.id + '-innerCt');
+    const els = inner ? [...inner.children].filter(el => el.id && el.classList.contains('x-panel')) : [];
+    return els.map(cmpOf).filter(Boolean);
+  }
+  function upDom(f, test) {
+    let el = f.el && f.el.dom && f.el.dom.parentElement;
+    for (; el && el !== document.body; el = el.parentElement) {
+      if (!el.id) continue;
+      const c = cmpOf(el);
+      if (c && c !== f && c.el && c.el.dom === el && test(c, el)) return c;
+      if (el.classList.contains('hcs-form-panel')) return null;
+    }
+    return null;
+  }
+  const catCmp = f => f.up('[isFormCategory]') ||
+    upDom(f, (c, el) => !!el.parentElement && el.parentElement.id === ((el.closest('.hcs-form-panel') || {}).id + '-innerCt'));
+  const fsOf = f => f.up('fieldset') || upDom(f, c => /fieldset/i.test(c.xtype || ''));
+  const catOf = f => String((catCmp(f) || {}).title || '');
+  function allFields(ft) {
+    const seen = new Set(), out = [];
+    const push = f => { if (f && f.isFormField && !f.destroyed && !f.isDestroyed && !seen.has(f.id)) { seen.add(f.id); out.push(f); } };
+    try { ft.query('field').forEach(push); } catch (err) { /* not in the tree */ }
+    const fp = formPanelOf(ft);
+    try { if (fp && fp !== ft) fp.query('field').forEach(push); } catch (err) { /* not in the tree */ }
+    const root = ft.el && ft.el.dom;
+    if (root) {
+      root.querySelectorAll('.x-field[id]').forEach(el => push(cmpOf(el)));
+      root.querySelectorAll('[data-componentid]').forEach(el => push(Ext.getCmp(el.getAttribute('data-componentid'))));
+    }
+    return out;
+  }
+  const formFields = ft => allFields(ft).filter(f => f.getValue && f.setValue &&
     !SKIP_XTYPES.test(f.xtype || '') && !/cosign|signature/i.test(catOf(f)) &&
-    !/cosign|supervising therapist/i.test(((f.up('fieldset') || {}).title) || ''));
-  const qFields = ft => formFields(ft).filter(f => codeOf(f));
+    !/cosign|supervising therapist/i.test(((fsOf(f) || {}).title) || ''));
   // What the form shows: the question (the fieldset's title) and the answer (box label or field label).
   const lbl = x => String(x == null ? '' : x).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').replace(/\s*:\s*$/, '').trim().toLowerCase();
-  const labelsOf = f => ({ q: lbl((f.up('fieldset') || {}).title), r: lbl(f.boxLabel || f.fieldLabel), cat: lbl(catOf(f)) });
+  const labelsOf = f => ({ q: lbl((fsOf(f) || {}).title), r: lbl(f.boxLabel || f.fieldLabel), cat: lbl(catOf(f)) });
   const isBox = f => /checkbox|radio/i.test(f.xtype || '') && !/group/i.test(f.xtype || '');
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
   // Full Form View renders every category, so every answer can be read and set. It's a header
   // tool on the form (data-qtip "Full Form View"); press it when only one category shows.
-  const shownCats = ft => ft.query('[isFormCategory]').filter(c => c.rendered && c.isVisible && c.isVisible(true)).length;
+  const shownCats = ft => catPanels(ft).filter(c => c.el && c.el.dom.offsetParent).length;
+  const listedCats = ft => { const v = ft.down && ft.down('viewselection'); return v ? v.getStore().getCount() : 0; };
   async function settle(ft, ms = 12000) {
     let last = -1, stable = 0;
     const end = Date.now() + ms;
     while (Date.now() < end && stable < 3) {
-      const n = qFields(ft).filter(f => f.rendered).length;
+      const n = formFields(ft).filter(f => f.rendered).length;
       stable = n === last ? stable + 1 : 0; last = n;
       await sleep(400);
     }
   }
   async function ensureFullForm(ft) {
-    const cats = ft.query('[isFormCategory]').length;
-    if (cats > 1 && shownCats(ft) > 1) return true;
+    // The tool has no pressed state, so press it only while the list on the left names more
+    // categories than the page shows (pressing it in full view would go back to one).
+    if (listedCats(ft) < 2 || shownCats(ft) > 1) return true;
     const tool = ft.el && [...ft.el.dom.querySelectorAll('[data-qtip="Full Form View"]')].find(t => t.offsetParent);
     if (!tool) return false;
     for (const type of ['mousedown', 'mouseup', 'click']) tool.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }));
@@ -360,13 +400,13 @@
 
   // Bring a field's category into view, like picking it in the form's left list.
   async function showField(ft, f) {
-    const card = f.up('[isFormCategory]');
+    const card = catCmp(f);
     const sel = ft.down('viewselection');
     if (card && sel) {
       const rec = sel.getStore().findRecord('itemId', card.itemId, 0, false, true, true);
       if (rec) { sel.getSelectionModel().select(rec); sel.fireEvent('itemclick', sel, rec); }
     }
-    const holder = f.up('fieldset') || f;
+    const holder = fsOf(f) || f;
     await waitFor(() => f.rendered && f.el && f.el.dom.offsetParent, 4000);
     if (f.el && f.el.dom.scrollIntoView) f.el.dom.scrollIntoView({ block: 'center' });
     return holder;
@@ -451,7 +491,9 @@
     if (!r.opened) return { ok: true, message: r.dateMissed ? `Set the Date to ${mmdd(p.noteDate)} and Open; nothing was filled.` : 'Finish Add Note Template and Open; nothing was filled.' };
     const ft = await waitNewFormTab(before);
     if (!ft) return { ok: true, message: "The new note didn't open in time, so nothing was filled." };
-    await sleep(800);
+    // Wait for the form's first question ("Missed Entire Session?") to be on the page.
+    await waitFor(() => formFields(ft).some(f => f.rendered), 15000);
+    await sleep(500);
 
     // 3. Fill the matching fields and highlight them. Answers open more questions (Missed Entire
     //    Session = No, then each Note Type box shows its own fields), so boxes go first and the
@@ -471,7 +513,8 @@
         const L = labelsOf(f);
         if (L.q) { add(byLbl, `${L.q}|${L.r}`, f); add(byQLbl, L.q, f); }
       }
-      if (!pass) console.info('[WWP fill] new note', { fields: fields.length, coded: byCode.size, questions: byQLbl.size,
+      if (!pass) console.info('[WWP fill] new note', { tab: ft.id, panel: (formPanelOf(ft) || {}).id, tree: ft.query('field').length,
+        listed: listedCats(ft), shown: shownCats(ft), fields: fields.length, coded: byCode.size, questions: byQLbl.size,
         sample: fields.slice(0, 12).map(f => ({ xtype: f.xtype, name: f.name, answerId: f.answerId, ...labelsOf(f) })) });
       let n = 0;
       for (const a of order) {
@@ -501,9 +544,9 @@
     return { ok: true, message: `New note${p.noteDate ? ' for ' + mmdd(p.noteDate) : ''}: filled ${filled.length} field(s) from ${label}${missing ? `, ${missing} didn't match` : ''}. Review them (orange) before you sign; nothing is saved.` };
   }
 
-  document.addEventListener('wwp:cl6:ping', () => send('wwp:cl6:pong', { ok: true }));
+  document.addEventListener('wwp:cl7:ping', () => send('wwp:cl7:pong', { ok: true }));
 
-  document.addEventListener('wwp:cl6:open', async e => {
+  document.addEventListener('wwp:cl7:open', async e => {
     const { lv6, account, mode, disc, formCode, tag, copySeq, noteDate, sourceBy, sourceDate, answers } = read(e);
     let { mrn } = read(e);
     try {
@@ -513,16 +556,16 @@
       const notes = await openNotes(lv6, account, mrn);
       if (mode === 'fill') {
         await sleep(300);
-        send('wwp:cl6:opened', await fillFromNote(notes, { answers, sourceBy, sourceDate, noteDate, disc, formCode, tag }));
+        send('wwp:cl7:opened', await fillFromNote(notes, { answers, sourceBy, sourceDate, noteDate, disc, formCode, tag }));
         return;
       }
-      if (mode !== 'add' && mode !== 'copy') { send('wwp:cl6:opened', { ok: true, message: 'Notes are open.' }); return; }
+      if (mode !== 'add' && mode !== 'copy') { send('wwp:cl7:opened', { ok: true, message: 'Notes are open.' }); return; }
       await sleep(300);
       const grid = notes.down('#notesGrid');
       if (mode === 'copy') {
         const st = grid.getStore();
         const rec = st.findBy(r => String(r.get('NOTESEQ')) === String(copySeq));
-        if (rec < 0) { send('wwp:cl6:opened', { ok: true, message: "Notes are open, but that note isn't in the list. Select it and click Copy." }); return; }
+        if (rec < 0) { send('wwp:cl7:opened', { ok: true, message: "Notes are open, but that note isn't in the list. Select it and click Copy." }); return; }
         const r = st.getAt(rec);
         grid.getSelectionModel().select(r);
         grid.getView().focusRow && grid.getView().focusRow(r);
@@ -531,26 +574,26 @@
       if (mode === 'add') {
         status('Opening Add Note Template…');
         const win = await openTemplateDialog(notes);
-        if (!win) { send('wwp:cl6:opened', { ok: true, message: "Notes are open. Use Add > Add Note Template; I couldn't find it." }); return; }
+        if (!win) { send('wwp:cl7:opened', { ok: true, message: "Notes are open. Use Add > Add Note Template; I couldn't find it." }); return; }
         const r = await fillTemplate(win, disc, formCode, tag, noteDate);
         const message = r.dateMissed ? `Set the Date to ${mmdd(noteDate)} in Add Note Template, then Open.`
           : r.opened ? `The note${noteDate ? ' for ' + mmdd(noteDate) : ''} is opening.`
           : !r.form ? 'Pick the form in Add Note Template, then Open.'
           : `Check ${[...(r.disc ? [] : ['Discipline']), ...(r.missing || [])].join(', ') || 'the fields'} in Add Note Template, then Open.`;
-        send('wwp:cl6:opened', { ok: true, message });
+        send('wwp:cl7:opened', { ok: true, message });
         return;
       }
       const ctl = await waitFor(() => { const c = findCopy(notes); return c && !c.isDisabled() ? c : null; }, 4000);
-      if (!ctl) { send('wwp:cl6:opened', { ok: true, message: "Notes are open with the note selected. Click Copy; I couldn't find the button." }); return; }
+      if (!ctl) { send('wwp:cl7:opened', { ok: true, message: "Notes are open with the note selected. Click Copy; I couldn't find the button." }); return; }
       status('Copying the last note…');
       const before = new Set(visibleWindows().map(w => w.id));
       press(ctl, notes, 'C');
       const r = await handlePickers(before, disc, null, noteDate).catch(() => ({}));
       const dateNote = noteDate && !r.date ? ` Change its date to ${mmdd(noteDate)} before you save.` : '';
       const message = (r.pressed || !r.window ? 'The copied note is opening.' : `Pick ${r.disc ? 'OK' : 'your discipline'} to finish.`) + dateNote;
-      send('wwp:cl6:opened', { ok: true, message });
+      send('wwp:cl7:opened', { ok: true, message });
     } catch (err) {
-      send('wwp:cl6:opened', { ok: false, error: err.message });
+      send('wwp:cl7:opened', { ok: false, error: err.message });
     }
   });
 })();
