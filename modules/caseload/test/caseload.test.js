@@ -197,3 +197,14 @@ test('parseFormAnswers reads a note from HXHFORM R (made-up answers, real layout
     note: { date: 20261209, time: 905, formSeq: 3 } }));
   assert.deepEqual([body.data.REQFLG, body.data.FORMTIME, body.data.FORMNSEQ, body.data.FORMDATE], ['R', '0905', 3, '20261209']);
 });
+
+test('the page bridge and the tab use the same event version', () => {
+  // A WellSky page open before an update keeps its old bridge, so a changed bridge.js needs a new
+  // "wwp:clN:" prefix (and guard); otherwise the old one keeps answering. Both files must agree.
+  const fs = require('node:fs'), path = require('node:path');
+  const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+  const v = f => [...new Set(read(f).match(/wwp:cl\d+:/g))];
+  assert.deepEqual(v('tab.js'), v('bridge.js').filter(x => read('tab.js').includes(x)));
+  assert.equal(v('tab.js').length, 1);
+  assert.match(read('bridge.js'), new RegExp('__wwpCaseloadBridge' + v('tab.js')[0].match(/\d+/)[0]));
+});
