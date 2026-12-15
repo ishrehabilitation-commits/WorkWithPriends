@@ -8,10 +8,10 @@
  *         (HXHFORM REQFLG C), picking your discipline when asked
  * Nothing is saved here; the therapist writes and saves the note. When a step
  * can't be found it stops and says what to click.
- * Events are "wwp:cl8:*" (bump the number whenever this file changes): a page that was open before an update can still hold an
- * older bridge listening on "wwp:cl:*" … "wwp:cl7:*", and both answering opened two notes.
- *   wwp:cl8:open {lv6, account, mrn, mode, disc, formCode, tag, copySeq, noteDate}
- *     -> wwp:cl8:status {msg, err} …, wwp:cl8:opened {ok, error, message}
+ * Events are "wwp:cl9:*" (bump the number whenever this file changes): a page that was open before an update can still hold an
+ * older bridge listening on "wwp:cl:*" … "wwp:cl8:*", and both answering opened two notes.
+ *   wwp:cl9:open {lv6, account, mrn, mode, disc, formCode, tag, copySeq, noteDate}
+ *     -> wwp:cl9:status {msg, err} …, wwp:cl9:opened {ok, error, message}
  *     noteDate (YYYYMMDD, optional): the date for the new note (a missed day). Add sets it
  *     in Add Note Template; Copy sets it in a picker if WellSky shows one with a date.
  *   mode 'fill' {answers, sourceBy, sourceDate}: WellSky only copies your own notes, so the
@@ -19,15 +19,15 @@
  *     new note (Add Note Template, noteDate) and fills the fields with the same answer codes.
  *     Every filled field is highlighted, and a review bar steps through them and can undo
  *     them all. Nothing is saved: the therapist reviews, edits and signs.
- *   wwp:cl8:dock {px}: shrink WellSky's screen so the dashboard (px wide, on the right)
+ *   wwp:cl9:dock {px}: shrink WellSky's screen so the dashboard (px wide, on the right)
  *     sits beside it instead of over it. px 0 gives WellSky the whole window back.
  * Same chart-opening steps as modules/gg/navigator.js, but it doesn't wait for
  * notes to exist (a new patient has none).
  */
 (() => {
   // Loaded once per page; the dashboard may inject it again after an update.
-  if (window.__wwpCaseloadBridge8) return;
-  window.__wwpCaseloadBridge8 = true;
+  if (window.__wwpCaseloadBridge9) return;
+  window.__wwpCaseloadBridge9 = true;
   const send = (type, detail) => document.dispatchEvent(new CustomEvent(type, { detail: JSON.stringify(detail) }));
   const read = e => { try { return JSON.parse(e.detail); } catch (err) { return {}; } };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -40,7 +40,7 @@
     return null;
   }
   const mmdd = n => { n = Number(n); return n ? `${Math.floor(n / 100) % 100}/${n % 100}` : ''; };
-  const status = (msg, err) => send('wwp:cl8:status', { msg, err: !!err });
+  const status = (msg, err) => send('wwp:cl9:status', { msg, err: !!err });
 
   const load = (model, params) => new Promise((resolve, reject) => HCS.load(model, {
     params,
@@ -285,15 +285,26 @@
     return true;
   }
   window.addEventListener('resize', () => { if (dockPx) setTimeout(applyDock, 150); });
-  document.addEventListener('wwp:cl8:dock', e => {
+  document.addEventListener('wwp:cl9:dock', e => {
     const was = dockPx;
     dockPx = Math.max(0, Number(read(e).px) || 0);
     if (dockPx || was) { try { applyDock(); } catch (err) { /* WellSky not ready */ } }
   });
 
   // ---------- fill a new note from another therapist's note ----------
-  const formTabs = () => Ext.ComponentQuery.query('HCSclinicalformtab').filter(c => !c.destroyed && !c.isDestroyed && c.down('viewselection'));
-  const waitNewFormTab = before => waitFor(() => formTabs().find(c => !before.has(c.id) && c.down('viewselection').getStore().getCount()), 15000);
+  // The new note is found by its form panel on the page (.hcs-form-panel, inside an
+  // HCSclinicalformtab). WellSky keeps other clinical form tabs too, such as an empty one behind
+  // the Notes screen, so the first new tab Ext lists can hold no questions at all.
+  const formPanelEls = () => [...document.querySelectorAll('.hcs-form-panel[id]')];
+  const formTabs = () => formPanelEls().map(el => el.id);   // what was open before (form panel ids)
+  const tabOfPanel = el => { const t = el.closest('[id^="HCSclinicalformtab-"]'); return t && Ext.getCmp(t.id); };
+  const waitNewFormTab = before => waitFor(() => {
+    const fresh = formPanelEls().filter(el => !before.has(el.id) && el.offsetParent && tabOfPanel(el));
+    const adding = fresh.find(el => /\bAdding\b/.test(textOfTab(el)));
+    const el = adding || fresh[0];
+    return el ? tabOfPanel(el) : null;
+  }, 20000);
+  const textOfTab = el => { const t = el.closest('[id^="HCSclinicalformtab-"]'); return t ? t.textContent.slice(0, 400) : ''; };
   // Question fields carry their answer code (EMRQ + category + question + response) in
   // answerId; checkboxes and radios share it, so their box label tells them apart. The form's
   // own date and time, and the signature category, are left alone.
@@ -502,7 +513,7 @@
 
     // 2. Open the new note.
     status('Opening Add Note Template…');
-    const before = new Set(formTabs().map(c => c.id));
+    const before = new Set(formTabs());
     const win = await openTemplateDialog(notes);
     if (!win) return { ok: true, message: "Use Add > Add Note Template; I couldn't find it, so nothing was filled." };
     const r = await fillTemplate(win, p.disc, p.formCode, p.tag, p.noteDate);
@@ -567,9 +578,9 @@
     return { ok: true, message: `New note${p.noteDate ? ' for ' + mmdd(p.noteDate) : ''}: filled ${filled.length} field(s) from ${label}${missing ? `, ${missing} didn't match` : ''}. Review them (orange) before you sign; nothing is saved.` };
   }
 
-  document.addEventListener('wwp:cl8:ping', () => send('wwp:cl8:pong', { ok: true }));
+  document.addEventListener('wwp:cl9:ping', () => send('wwp:cl9:pong', { ok: true }));
 
-  document.addEventListener('wwp:cl8:open', async e => {
+  document.addEventListener('wwp:cl9:open', async e => {
     const { lv6, account, mode, disc, formCode, tag, copySeq, noteDate, sourceBy, sourceDate, answers } = read(e);
     let { mrn } = read(e);
     try {
@@ -579,16 +590,16 @@
       const notes = await openNotes(lv6, account, mrn);
       if (mode === 'fill') {
         await sleep(300);
-        send('wwp:cl8:opened', await fillFromNote(notes, { answers, sourceBy, sourceDate, noteDate, disc, formCode, tag }));
+        send('wwp:cl9:opened', await fillFromNote(notes, { answers, sourceBy, sourceDate, noteDate, disc, formCode, tag }));
         return;
       }
-      if (mode !== 'add' && mode !== 'copy') { send('wwp:cl8:opened', { ok: true, message: 'Notes are open.' }); return; }
+      if (mode !== 'add' && mode !== 'copy') { send('wwp:cl9:opened', { ok: true, message: 'Notes are open.' }); return; }
       await sleep(300);
       const grid = notes.down('#notesGrid');
       if (mode === 'copy') {
         const st = grid.getStore();
         const rec = st.findBy(r => String(r.get('NOTESEQ')) === String(copySeq));
-        if (rec < 0) { send('wwp:cl8:opened', { ok: true, message: "Notes are open, but that note isn't in the list. Select it and click Copy." }); return; }
+        if (rec < 0) { send('wwp:cl9:opened', { ok: true, message: "Notes are open, but that note isn't in the list. Select it and click Copy." }); return; }
         const r = st.getAt(rec);
         grid.getSelectionModel().select(r);
         grid.getView().focusRow && grid.getView().focusRow(r);
@@ -597,26 +608,26 @@
       if (mode === 'add') {
         status('Opening Add Note Template…');
         const win = await openTemplateDialog(notes);
-        if (!win) { send('wwp:cl8:opened', { ok: true, message: "Notes are open. Use Add > Add Note Template; I couldn't find it." }); return; }
+        if (!win) { send('wwp:cl9:opened', { ok: true, message: "Notes are open. Use Add > Add Note Template; I couldn't find it." }); return; }
         const r = await fillTemplate(win, disc, formCode, tag, noteDate);
         const message = r.dateMissed ? `Set the Date to ${mmdd(noteDate)} in Add Note Template, then Open.`
           : r.opened ? `The note${noteDate ? ' for ' + mmdd(noteDate) : ''} is opening.`
           : !r.form ? 'Pick the form in Add Note Template, then Open.'
           : `Check ${[...(r.disc ? [] : ['Discipline']), ...(r.missing || [])].join(', ') || 'the fields'} in Add Note Template, then Open.`;
-        send('wwp:cl8:opened', { ok: true, message });
+        send('wwp:cl9:opened', { ok: true, message });
         return;
       }
       const ctl = await waitFor(() => { const c = findCopy(notes); return c && !c.isDisabled() ? c : null; }, 4000);
-      if (!ctl) { send('wwp:cl8:opened', { ok: true, message: "Notes are open with the note selected. Click Copy; I couldn't find the button." }); return; }
+      if (!ctl) { send('wwp:cl9:opened', { ok: true, message: "Notes are open with the note selected. Click Copy; I couldn't find the button." }); return; }
       status('Copying the last note…');
       const before = new Set(visibleWindows().map(w => w.id));
       press(ctl, notes, 'C');
       const r = await handlePickers(before, disc, null, noteDate).catch(() => ({}));
       const dateNote = noteDate && !r.date ? ` Change its date to ${mmdd(noteDate)} before you save.` : '';
       const message = (r.pressed || !r.window ? 'The copied note is opening.' : `Pick ${r.disc ? 'OK' : 'your discipline'} to finish.`) + dateNote;
-      send('wwp:cl8:opened', { ok: true, message });
+      send('wwp:cl9:opened', { ok: true, message });
     } catch (err) {
-      send('wwp:cl8:opened', { ok: false, error: err.message });
+      send('wwp:cl9:opened', { ok: false, error: err.message });
     }
   });
 })();
