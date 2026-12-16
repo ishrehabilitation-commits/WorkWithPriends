@@ -141,6 +141,23 @@ picker in the header applies to every tab.
   interpreter, safety awareness and pain have no OT question and are left out.
   Tests: `node --test modules/evalfill/test/*.test.js`.
 
+- **Team Conf** (`modules/teamconf/`) checks the PT (E79) and OT (E81) initial
+  evals you wrote (Notes ENTERBY = your WellSky user name) for in-house patients
+  at the header's facility. For each it flags whether **Team Conference Note** is
+  selected at the top, and how many questions in the PT or OT **Weekly Team
+  Conference Note** category are blank or don't match the eval's own answers
+  (PT: Current Functional Mobility and ADL; OT: ADL and Functional Mobility).
+  Questions are matched by the known Team Conference numbers (from the LTRAX
+  sync), then by label; GG answers compare by their code. The eval's own
+  categories are also flagged where they answer the same item differently.
+  Update/Comment, Weekly Progress Toward Functional Goals and Plan of Care are
+  left out. **Open & fix** opens the eval like you would (Notes > Update >
+  Update), refuses a note someone else wrote, selects Team Conference Note when
+  it isn't, and steps through each section with a **Use 03 (…)** button and
+  Undo. Nothing is saved: review and press Save. Evals are read with HXHFORM R.
+  Page events are `wwp:tc1:*` (bump with every `bridge.js` change). Tests:
+  `node --test modules/teamconf/test/*.test.js`.
+
 **Settings** (the gear in the header) are saved per WellSky user name in this
 browser: which tabs to show and your default facility (Shreveport unless you
 pick Bossier). Coworkers who share a computer keep their own. The Caseload

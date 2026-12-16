@@ -29,7 +29,7 @@
 (function (root) {
   'use strict';
 
-  const VERSION = 1;
+  const VERSION = 2;
 
   const STEPS = [
     {
@@ -60,6 +60,11 @@
     {
       id: 'evalfill', since: 1, target: 'tab:evalfill', title: 'Eval Fill',
       text: 'Helps you complete evaluations using the patient\'s admit packet.',
+    },
+    {
+      id: 'teamconf', since: 2, target: 'tab:teamconf', title: 'Team Conf',
+      text: 'Checks the PT and OT evals you wrote: is <b>Team Conference Note</b> selected at the top, and do its ' +
+        'Weekly Team Conference Note sections match the eval? <b>Open &amp; fix</b> walks you through each one. Nothing is saved for you.',
     },
     {
       id: 'gear', since: 1, target: '.gear', wait: 'settingsOpen', title: 'Your settings',
