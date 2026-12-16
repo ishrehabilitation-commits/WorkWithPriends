@@ -9,18 +9,18 @@
  *      answers (rules in teamconf-data.js) and steps through each question that
  *      is blank or doesn't match, with a button to use the eval's answer.
  * Nothing is saved: you review and press Save. Only notes you wrote are opened.
- * Events are "wwp:tc2:*" (bump the number whenever this file changes, as the
+ * Events are "wwp:tc3:*" (bump the number whenever this file changes, as the
  * Caseload bridge does: a page open before an update keeps the old bridge).
- *   wwp:tc2:open {lv6, account, mrn, noteSeq, noteDate, noteTime, form, disc, teamCode, sources}
+ *   wwp:tc3:open {lv6, account, mrn, noteSeq, noteDate, noteTime, form, disc, teamCode, sources}
  *     sources: the eval's saved Functional Mobility / ADL answers (teamconf-data.js questions),
  *     read by the dashboard, since only one category shows on the page at a time.
- *     -> wwp:tc2:status {msg, err} …, wwp:tc2:opened {ok, error, message, issues}
+ *     -> wwp:tc3:status {msg, err} …, wwp:tc3:opened {ok, error, message, issues}
  * The form-finding helpers are the Caseload bridge's (modules/caseload/bridge.js),
  * which found that WellSky's note fields are best found from the page.
  */
 (() => {
-  if (window.__wwpTeamConfBridge2) return;
-  window.__wwpTeamConfBridge2 = true;
+  if (window.__wwpTeamConfBridge3) return;
+  window.__wwpTeamConfBridge3 = true;
   const TC = () => window.WWPTeamConf;
   const send = (type, detail) => document.dispatchEvent(new CustomEvent(type, { detail: JSON.stringify(detail) }));
   const read = e => { try { return JSON.parse(e.detail); } catch (err) { return {}; } };
@@ -34,7 +34,7 @@
     return null;
   }
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const status = (msg, err) => send('wwp:tc2:status', { msg, err: !!err });
+  const status = (msg, err) => send('wwp:tc3:status', { msg, err: !!err });
 
   // ---------- 1. Chart > Notes ----------
   const load = (model, params) => new Promise((resolve, reject) => HCS.load(model, {
@@ -193,24 +193,37 @@
     return holder;
   }
 
-  // Wait for the note Update opened: a shown form panel that wasn't there before, alive,
-  // with questions, and the same for a moment (WellSky first builds a tab it throws away).
+  // The open note's tab, found by what the page shows: its header reads "Update to Form: <form>
+  // for <patient> (MM/DD/YYYY)". Ext's field list can't be trusted here (Jake, 12/16: the radio
+  // wasn't one of its fields), and another patient's eval may be open in a hidden tab, so the
+  // tab has to name this eval's date (and the patient, when known). Newest tab first.
+  const mdy = n => { const x = String(n); return `${x.slice(4, 6)}/${x.slice(6, 8)}/${x.slice(0, 4)}`; };
+  const tokens = s => String(s || '').toUpperCase().replace(/[^A-Z\s]/g, ' ').split(/\s+/).filter(t => t.length > 1);
+  function noteTabs(p) {
+    const date = mdy(p.noteDate), code = `[${p.formCode}]`, who = tokens(p.name);
+    const seen = new Set(), out = [];
+    for (const el of formPanelEls()) {
+      const t = tabOfPanel(el);
+      if (!t || seen.has(t.id)) continue;
+      seen.add(t.id);
+      const head = (t.el.dom.textContent || '').slice(0, 600);
+      const up = head.toUpperCase();
+      if (!head.includes(code) || !head.includes(date) || !/update to form/i.test(head)) continue;
+      if (who.length && !who.every(w => up.includes(w))) continue;
+      out.push(t);
+    }
+    return out.sort((x, y) => (+String(y.id).replace(/\D/g, '') || 0) - (+String(x.id).replace(/\D/g, '') || 0));
+  }
+  const hasQuestions = ft => !!(ft.el && ft.el.dom.querySelector('fieldset, input[type=radio], input[type=checkbox]'));
+  // Wait for the note Update opened, and for it to stay the same for a moment (WellSky first
+  // builds a tab it throws away).
   async function waitOpenedNote(before, p) {
     let last = null, since = 0;
     const end = Date.now() + 30000;
     while (Date.now() < end) {
-      const vis = formPanelEls().filter(el => isShown(el) && tabOfPanel(el));
-      const el = vis.find(x => !before.has(x.id));
-      const c = el ? tabOfPanel(el) : null;
-      const ok = c && formFields(c).some(f => f.rendered) ? c : null;
-      if (ok && ok === last) { if (Date.now() - since >= 1500) return ok; }
-      else { last = ok; since = Date.now(); }
-      // WellSky may switch to a tab that already has this note open.
-      if (!ok && Date.now() > end - 18000) {
-        const name = String(p.form || '').toLowerCase();
-        const open = vis.map(tabOfPanel).find(t => t && (t.el.dom.textContent || '').slice(0, 400).toLowerCase().includes(name));
-        if (open) return open;
-      }
+      const c = noteTabs(p).find(hasQuestions) || null;
+      if (c && c === last && alive(c)) { if (Date.now() - since >= 1500) return c; }
+      else { last = c; since = Date.now(); }
       await sleep(250);
     }
     return null;
@@ -291,7 +304,10 @@
   const shortCat = c => String(c || '').replace(/ - Admission Performance\/Discharge Goals$/i, '');
   const shown = v => (v ? esc(v) : '<i>blank</i>');
 
-  function walkthrough(ft, disc, intro, saved) {
+  function walkthrough(ft0, disc, intro, saved, p) {
+    let ft = ft0;
+    // The note's tab can be rebuilt; find it again when it is.
+    const live = () => { if (!alive(ft)) { const t = noteTabs(p)[0]; if (t) ft = t; } return ft; };
     ensureCss();
     document.querySelectorAll('.wwp-tc-bar').forEach(x => x.remove());
     const bar = document.createElement('div');
@@ -305,11 +321,11 @@
 
     function check() {
       // What the page shows, plus the eval's saved answers for categories that aren't on the page.
-      const live = questionsOf(ft).filter(q => q.fields.some(f => f.rendered));
-      const have = new Set(live.map(q => q.id));
-      const qs = live.concat((saved || []).filter(q => !have.has(q.id)).map(q => ({ ...q, fields: [] })));
+      const onPage = questionsOf(live()).filter(q => q.fields.some(f => f.rendered));
+      const have = new Set(onPage.map(q => q.id));
+      const qs = onPage.concat((saved || []).filter(q => !have.has(q.id)).map(q => ({ ...q, fields: [] })));
       const r = TC().compare(qs, disc);
-      const byId = new Map(live.map(q => [q.id, q]));
+      const byId = new Map(onPage.map(q => [q.id, q]));
       items = r.issues.map(i => ({ ...i, live: byId.get(i.q.id) })).filter(i => i.live);
       found = !!r.targetCat;
       return r;
@@ -383,7 +399,9 @@
     const nameOf = el => clean(el.getAttribute('aria-label') ||
       (el.id && (root.querySelector(`label[for="${el.id}"]`) || {}).textContent) ||
       textOf(el.closest('.x-form-cb-wrap, .x-form-item, .x-field, td, div')));
-    const el = [...root.querySelectorAll('input[type=radio], [role=radio]')].find(x => /team conference note/i.test(nameOf(x)));
+    const radios = [...root.querySelectorAll('input[type=radio], [role=radio]')];
+    const el = radios.find(x => /EMRQ\d{4}0009808/.test(x.getAttribute('name') || '')) ||
+      radios.find(x => /team conference note/i.test(nameOf(x)));
     if (!el) return null;
     let cmp = null;
     for (let e = el; e && e !== root && !cmp; e = e.parentElement) { const c = cmpOf(e); if (c && c.setValue && c.getValue) cmp = c; }
@@ -423,9 +441,9 @@
     return hasTargetCat(ft, disc);
   }
 
-  document.addEventListener('wwp:tc2:ping', () => send('wwp:tc2:pong', { ok: true }));
+  document.addEventListener('wwp:tc3:ping', () => send('wwp:tc3:pong', { ok: true }));
 
-  document.addEventListener('wwp:tc2:open', async e => {
+  document.addEventListener('wwp:tc3:open', async e => {
     const p = read(e);
     try {
       if (!(window.Ext && window.HCS && HCS.viewport && HCS.view && HCS.view.Utils && TC())) throw new Error('WellSky is still loading. Wait for the main screen and try again.');
@@ -480,12 +498,12 @@
         if (!shown) intro += ` Click <b>${esc(p.disc)} Weekly Team Conference Note</b> on the left, then press Check again.`;
       }
 
-      const r = walkthrough(ft, p.disc, intro, p.sources);
+      const r = walkthrough(ft, p.disc, intro, p.sources, p);
       status('');
-      send('wwp:tc2:opened', { ok: true, issues: r.issues.length, selected: !!radio,
+      send('wwp:tc3:opened', { ok: true, issues: r.issues.length, selected: !!radio,
         message: `${r.issues.length ? `${r.issues.length} section${r.issues.length > 1 ? 's' : ''} to check` : 'Everything matches'}. Review, then Save the eval yourself.` });
     } catch (err) {
-      send('wwp:tc2:opened', { ok: false, error: err.message });
+      send('wwp:tc3:opened', { ok: false, error: err.message });
     }
   });
 })();
