@@ -106,3 +106,38 @@ test('evalStatus and the user filter', () => {
   assert.equal(TC.hhmm(213700), '2137');
   assert.equal(TC.hhmm(839), '0839');
 });
+
+test('looseJson fills the holes WellSky leaves in its arrays', () => {
+  assert.deepEqual(TC.looseJson('{"tValues":[,["0","1"],,"a,]b",]}'), { tValues: [null, ['0', '1'], null, 'a,]b', null] });
+  assert.deepEqual(TC.looseJson('[ , 1]'), [null, 1]);
+  assert.deepEqual(TC.looseJson('["x\\"[,", 2]'), ['x"[,', 2]);
+  // and parseForm gets through a form that has them
+  const holes = JSON.stringify({ RTRNCD: '', JSONDATA: [{ JSON: '{"Type":"Category","Desc":"PT Patient History","tValues":[,["0","1"]]}' }] });
+  assert.deepEqual(TC.parseForm(holes).questions, []);
+});
+
+test('the Team Conference report marks evals by account, date and time', () => {
+  const report = TC.parseTeamReport({ RTRNCD: '', ORESULTS: [
+    { ACC: '999000001', FORMCODE: 'E79', FORMDATE: '20261202', FORMTIME: '830', QUESTTABLENUM: '9808', RESP: '1', RESPTEXT: 'Team Conference Note' },
+  ] });
+  const pt = { form: 'Physical Therapy Initial Evaluation LTCH [E79]', date: 20261202, time: 830 };
+  assert.equal(TC.reportSays(report, '999000001', pt), true);
+  assert.equal(TC.reportSays(report, '999000001', { ...pt, time: 83000 }), true);   // HHMMSS
+  assert.equal(TC.reportSays(report, '999000002', pt), false);                    // PT evals are in the report
+  const ot = { form: 'Occupational Therapy Initial Evaluation LTCH [E81]', date: 20261202, time: 900 };
+  assert.equal(TC.reportSays(report, '999000002', ot), null);                     // no E81 rows: can't tell
+  assert.equal(TC.reportSays(null, '1', pt), null);
+  // single result comes back as an object, not an array
+  assert.equal(TC.parseTeamReport({ ORESULTS: { ACC: '1', FORMCODE: 'E81', FORMDATE: '20261201', FORMTIME: '1015', QUESTTABLENUM: '9808', RESPTEXT: 'Team Conference Note' } }).codes.has('E81'), true);
+  const body = JSON.parse(TC.buildTeamReportBody({ userId: 'U', token: 'T', facility: 204, from: 20261101, to: 20261216 }));
+  assert.equal(body.data.ISELECTS[0].QUESTTABLENUM, 9808);
+  assert.equal(body.data.ILEVELCODE, 204);
+  assert.equal(body.data.IFROMDATE, '20261101');
+});
+
+test('evalStatus: the report decides when the eval itself can\'t be read', () => {
+  const note = { form: 'Physical Therapy Initial Evaluation LTCH [E79]', byId: 'TUSER' };
+  assert.equal(TC.evalStatus(note, null, false).team, false);
+  assert.equal(TC.evalStatus(note, null, true).team, true);
+  assert.equal(TC.evalStatus(note, TC.parseForm(ptEval({ team: true })), false).team, true);  // the eval wins
+});

@@ -11,9 +11,21 @@
  * Each eval is read with HXHFORM R, the same read the Notes screen does.
  */
 (() => {
-  const TC = window.WWPTeamConf;
   const CL = window.WWPCaseload;
   const { getSession, getUserId, json, loadCensus } = window.WWPWellSky;
+
+  // The rules (teamconf-data.js) are looked up when used, not when this file loads: after a page
+  // refresh Jake's tab found them missing (12/16, "reading 'myEvals'"), so they're loaded again
+  // when they aren't there.
+  let TC = window.WWPTeamConf;
+  async function rules() {
+    TC = window.WWPTeamConf;
+    if (TC) return TC;
+    await chrome.runtime.sendMessage({ type: 'wwp:injectTeamConfRules' }).catch(() => null);
+    TC = window.WWPTeamConf;
+    if (!TC) throw new Error("The Team Conf rules didn't load. Refresh the WellSky page (F5) and try again.");
+    return TC;
+  }
 
   WWP.addTab({ id: 'teamconf', label: 'Team Conf', init });
 
@@ -55,8 +67,7 @@
       if (!rows.length) { tb.innerHTML = '<tr><td colspan="6" class="tc-empty tc-good">✓ All your evals have Team Conference Note selected and matching sections.</td></tr>'; return; }
       tb.innerHTML = rows.map(r => {
         const i = state.rows.indexOf(r), s = r.st;
-        const team = r.err ? '<span class="tc-bad">Couldn\'t read</span>'
-          : s.team === true ? '<span class="tc-ok">✓ Selected</span>'
+        const team = s.team === true ? '<span class="tc-ok">✓ Selected</span>'
           : s.team === false ? '<span class="tc-bad">✗ Not selected</span>' : '<span class="tc-warn">? Check</span>';
         const n = s.issues ? s.issues.length : 0;
         const secs = r.err ? `<span class="tc-bad">${esc(r.err)}</span>`
@@ -79,6 +90,7 @@
       Object.assign(state, { rows: [], facility: fac, loaded: false });
       render();
       try {
+        await rules();
         const { token } = await getSession();
         const userId = await getUserId();
         $('.tc-who').textContent = userId;
@@ -114,7 +126,25 @@
         if (gen !== state.gen) return;
         stats.mine = reads.length;
         state.rows = reads; sortRows(); render();
-        // 2. Each eval, read like the Notes screen does (HXHFORM R). One at a time: an eval is a big
+        // 2. Which evals have Team Conference Note selected: one report for the facility (question
+        //    9808), from the earliest admit date among them.
+        let report = null;
+        if (reads.length) {
+          setStatus('Checking Team Conference Note on your evals…');
+          const admits = reads.map(r => Number(r.p.admitDate)).filter(d => d >= 19000101 && d <= today);
+          const from = Math.min(...admits, ...reads.map(r => r.note.date));
+          try {
+            const res = await json('/Interactant/get/HXHFRPT', TC.buildTeamReportBody({ userId, token, facility: fac, from, to: today }));
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            report = TC.parseTeamReport(res.text);
+          } catch (e) {
+            stats.reportError = e.message;
+            console.info('[WWP teamconf] report failed', e.message);
+          }
+          for (const row of reads) row.st = TC.evalStatus(row.note, null, TC.reportSays(report, row.p.acct, row.note));
+          render();
+        }
+        // 3. Each eval, read like the Notes screen does (HXHFORM R). One at a time: an eval is a big
         //    form, and a failed read gets one more try.
         let n = 0;
         for (const row of reads) {
@@ -125,7 +155,7 @@
               const r = await json('/Interactant/get/HXHFORM', CL.buildFormReadBody({ userId, token, facility: fac,
                 account: row.p.acct, formCode: row.st.form, note: row.note }));
               if (!r.ok) throw new Error(`HTTP ${r.status}`);
-              row.st = TC.evalStatus(row.note, TC.parseForm(r.text));
+              row.st = TC.evalStatus(row.note, TC.parseForm(r.text), TC.reportSays(report, row.p.acct, row.note));
               row.err = null;
               break;
             } catch (e) {
@@ -140,6 +170,7 @@
         const flagged = state.rows.filter(needs).length;
         const problems = [
           stats.notesFailed ? `Notes didn't load for ${stats.notesFailed} patient(s) (${stats.noteError}).` : '',
+          stats.reportError ? `The Team Conference report didn't load (${stats.reportError}).` : '',
           stats.readFailed ? `${stats.readFailed} eval(s) couldn't be read (${stats.readError.replace(/^Couldn't read the eval: /, '')}).` : '',
         ].filter(Boolean).join(' ');
         setStatus(state.rows.length

@@ -81,10 +81,30 @@
   // the blank questions too, and the options that aren't checked, so a blank Team Conference
   // question still shows up and the Team Conference radio can be found either way.
   const asArray = r => (!r ? [] : Array.isArray(r) ? r : [r]);
+  // WellSky's form JSON has holes in its arrays ("tValues":[,["0","1"]]), which JSON.parse
+  // refuses (Jake's evals, 12/16). Fill each hole with null, leaving strings alone.
+  function looseJson(text) {
+    const t = String(text || '');
+    let out = '', inStr = false, prev = '';
+    for (let i = 0; i < t.length; i++) {
+      const c = t[i];
+      if (inStr) {
+        out += c;
+        if (c === '\\') { out += t[++i] || ''; continue; }
+        if (c === '"') inStr = false;
+        continue;
+      }
+      if (c === '"') { inStr = true; out += c; prev = c; continue; }
+      if (/\s/.test(c)) { out += c; continue; }
+      if ((c === ',' || c === ']') && (prev === '[' || prev === ',')) out += 'null';
+      out += c; prev = c;
+    }
+    return JSON.parse(out);
+  }
   function parseForm(text) {
     const j = typeof text === 'string' ? JSON.parse(text) : text;
     if (j.RTRNCD && String(j.RTRNCD).trim()) throw new Error('HXHFORM error: ' + j.RTRNCD);
-    const items = JSON.parse('[' + asArray(j.JSONDATA).map(x => (x && x.JSON) || '').join('') + ']');
+    const items = looseJson('[' + asArray(j.JSONDATA).map(x => (x && x.JSON) || '').join('') + ']');
     const questions = [], options = [];
     let cat = '';
     for (const it of items) {
@@ -120,7 +140,9 @@
   // -> { found, selected, code } ; found false when this form has no such option.
   function teamConfOption(options, disc) {
     const r = ROLES[disc];
-    const o = (options || []).find(x => TEAM_CONF.test(x.label) && !(r && r.target.test(clean(x.cat))));
+    const ok = x => !(r && r.target.test(clean(x.cat)));
+    const o = (options || []).find(x => x.qNo === TEAM_Q && TEAM_CONF.test(x.label)) ||
+      (options || []).find(x => TEAM_CONF.test(x.label) && ok(x));
     return o ? { found: true, selected: !!o.checked, code: o.code, cat: o.cat, question: o.question } : { found: false, selected: null, code: null };
   }
 
@@ -173,14 +195,55 @@
     return { targetCat: (targets[0] || {}).cat || null, issues, unmatched, compared };
   }
 
+  /* ---------- the Team Conference report (HXHFRPT, Jake's curl 12/16) ---------- */
+  // Question 9808 "Select if this Evaluation Should Include a Weekly Team Conference…" (PT Patient
+  // History, cat 1024 on E79), response 1 "Team Conference Note". Every eval where it's selected
+  // comes back; an eval that's missing from the results doesn't have it. E81 is asked the same
+  // way; whether OT uses the same question number isn't confirmed, so OT only counts as "not
+  // selected" from this report when the report returned some E81 evals.
+  const TEAM_Q = 9808;
+  function buildTeamReportBody({ userId, token, facility, from, to }) {
+    const ISELECTS = Object.keys(FORMS).map((CODE, i) => ({ CODE, QUESTORTABLE: 'Q', QUESTTABLENUM: TEAM_Q, RESP: 1, COL: 0, ROW: 0,
+      BEGINPARENS: '(', ENDPARENS: ')', ANDOR: i ? 'O' : '' }));
+    return JSON.stringify({
+      name: 'HXHFRPT', timeout: 90000,
+      data: { USERID: userId, PASSWD: token, ILEVEL: 6, ILEVELCODE: Number(facility), IFORMAPP: 'EMR',
+        IFROMDATE: String(from), ITODATE: String(to), ISELECTS, INUMSELECTS: ISELECTS.length,
+        IROLLUP: 'N', DATETYPE: 'F', INURSESTATION: '', IACCOUNT: '' },
+    });
+  }
+  const evalKey = (acct, date, time) => `${String(acct).trim()}|${Number(date)}|${Number(hhmm(time))}`;
+  // -> { keys: Set of acct|date|HHMM for evals with Team Conference selected, codes: Set of form codes seen }
+  function parseTeamReport(text) {
+    const j = typeof text === 'string' ? JSON.parse(text) : text;
+    if (j.RTRNCD && String(j.RTRNCD).trim()) throw new Error('HXHFRPT error: ' + j.RTRNCD);
+    const keys = new Set(), codes = new Set();
+    for (const r of asArray(j.ORESULTS)) {
+      if (Number(r.QUESTTABLENUM) !== TEAM_Q || !TEAM_CONF.test(String(r.RESPTEXT || ''))) continue;
+      keys.add(evalKey(r.ACC, r.FORMDATE, r.FORMTIME));
+      codes.add(String(r.FORMCODE || '').trim());
+    }
+    return { keys, codes };
+  }
+  // true / false / null (the report can't say) for one eval (acct + a HOHNOTE note)
+  function reportSays(report, acct, note) {
+    if (!report || !note) return null;
+    if (report.keys.has(evalKey(acct, note.date, note.time))) return true;
+    const form = formOf(note.form);
+    return form && report.codes.has(form) ? false : null;
+  }
+
   /* ---------- one eval's summary for the list ---------- */
   // note: { form, desc, ... } from HOHNOTE; parsed: parseForm() result or null when unread.
-  function evalStatus(note, parsed) {
+  // fromReport: reportSays() for this eval (true / false / null).
+  function evalStatus(note, parsed, fromReport = null) {
     const form = formOf(note && note.form);
     const disc = form ? FORMS[form].disc : null;
-    if (!parsed) return { form, disc, team: null, issues: null, unmatched: 0, read: false };
+    if (!parsed) return { form, disc, team: fromReport, issues: null, unmatched: 0, read: false };
     const opt = teamConfOption(parsed.options, disc);
-    let team = opt.found ? opt.selected : null;
+    // The report and the eval itself agree when both answer; the eval wins if they don't
+    // (the report can lag a save made a moment ago).
+    let team = opt.found ? opt.selected : fromReport;
     // The Notes list's Description reads "Team Conference Note" when it's selected.
     if (team === null && note && typeof note.desc === 'string' && note.desc) team = TEAM_CONF.test(note.desc);
     const r = compare(parsed.questions, disc);
@@ -197,7 +260,7 @@
   // NOTETIME may be HHMM or HHMMSS -> "HHMM"
   const hhmm = t => String(Number(t) > 9999 ? Math.floor(Number(t) / 100) : Number(t) || 0).padStart(4, '0');
 
-  const api = { FORMS, ROLES, TC_TO_EVAL, IGNORE, formOf, codeOf, itemKey, valueKey, roleOf, parseForm, teamConfOption, compare, evalStatus, wroteIt, myEvals, hhmm, norm, clean };
+  const api = { TEAM_Q, buildTeamReportBody, parseTeamReport, reportSays, looseJson, FORMS, ROLES, TC_TO_EVAL, IGNORE, formOf, codeOf, itemKey, valueKey, roleOf, parseForm, teamConfOption, compare, evalStatus, wroteIt, myEvals, hhmm, norm, clean };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WWPTeamConf = api;
 })(typeof window !== 'undefined' ? window : globalThis);
