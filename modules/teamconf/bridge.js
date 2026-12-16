@@ -9,16 +9,18 @@
  *      answers (rules in teamconf-data.js) and steps through each question that
  *      is blank or doesn't match, with a button to use the eval's answer.
  * Nothing is saved: you review and press Save. Only notes you wrote are opened.
- * Events are "wwp:tc1:*" (bump the number whenever this file changes, as the
+ * Events are "wwp:tc2:*" (bump the number whenever this file changes, as the
  * Caseload bridge does: a page open before an update keeps the old bridge).
- *   wwp:tc1:open {lv6, account, mrn, noteSeq, noteDate, noteTime, form, disc, teamCode}
- *     -> wwp:tc1:status {msg, err} …, wwp:tc1:opened {ok, error, message, issues}
+ *   wwp:tc2:open {lv6, account, mrn, noteSeq, noteDate, noteTime, form, disc, teamCode, sources}
+ *     sources: the eval's saved Functional Mobility / ADL answers (teamconf-data.js questions),
+ *     read by the dashboard, since only one category shows on the page at a time.
+ *     -> wwp:tc2:status {msg, err} …, wwp:tc2:opened {ok, error, message, issues}
  * The form-finding helpers are the Caseload bridge's (modules/caseload/bridge.js),
  * which found that WellSky's note fields are best found from the page.
  */
 (() => {
-  if (window.__wwpTeamConfBridge1) return;
-  window.__wwpTeamConfBridge1 = true;
+  if (window.__wwpTeamConfBridge2) return;
+  window.__wwpTeamConfBridge2 = true;
   const TC = () => window.WWPTeamConf;
   const send = (type, detail) => document.dispatchEvent(new CustomEvent(type, { detail: JSON.stringify(detail) }));
   const read = e => { try { return JSON.parse(e.detail); } catch (err) { return {}; } };
@@ -32,7 +34,7 @@
     return null;
   }
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const status = (msg, err) => send('wwp:tc1:status', { msg, err: !!err });
+  const status = (msg, err) => send('wwp:tc2:status', { msg, err: !!err });
 
   // ---------- 1. Chart > Notes ----------
   const load = (model, params) => new Promise((resolve, reject) => HCS.load(model, {
@@ -289,7 +291,7 @@
   const shortCat = c => String(c || '').replace(/ - Admission Performance\/Discharge Goals$/i, '');
   const shown = v => (v ? esc(v) : '<i>blank</i>');
 
-  function walkthrough(ft, disc, intro) {
+  function walkthrough(ft, disc, intro, saved) {
     ensureCss();
     document.querySelectorAll('.wwp-tc-bar').forEach(x => x.remove());
     const bar = document.createElement('div');
@@ -302,16 +304,23 @@
     ft.on('destroy', close);
 
     function check() {
-      const qs = questionsOf(ft);
+      // What the page shows, plus the eval's saved answers for categories that aren't on the page.
+      const live = questionsOf(ft).filter(q => q.fields.some(f => f.rendered));
+      const have = new Set(live.map(q => q.id));
+      const qs = live.concat((saved || []).filter(q => !have.has(q.id)).map(q => ({ ...q, fields: [] })));
       const r = TC().compare(qs, disc);
-      const byId = new Map(qs.map(q => [q.id, q]));
+      const byId = new Map(live.map(q => [q.id, q]));
       items = r.issues.map(i => ({ ...i, live: byId.get(i.q.id) })).filter(i => i.live);
+      found = !!r.targetCat;
       return r;
     }
+    let found = false;
     async function draw() {
       if (holder) holder.removeCls('wwp-tc-hl');
       if (!items.length) {
-        bar.innerHTML = `<div>${intro ? intro + ' ' : ''}<b>Every Team Conference section matches the eval.</b> Review it, then Save the note yourself.</div>
+        bar.innerHTML = `<div>${intro ? intro + ' ' : ''}${found
+          ? '<b>Every Team Conference section matches the eval.</b> Review it, then Save the note yourself.'
+          : `<b>Couldn't find the ${esc(disc)} Weekly Team Conference Note questions.</b> Click that category on the left, then press Check again.`}</div>
           <div class="row"><span></span><button data-a="recheck">Check again</button><button class="p" data-a="done">Done</button></div>`;
         return;
       }
@@ -339,7 +348,7 @@
       if (a === 'done') return close();
       if (a === 'prev') { at--; return draw(); }
       if (a === 'next') { at++; return draw(); }
-      if (a === 'recheck') { unmark(); check(); at = 0; return draw(); }
+      if (a === 'recheck') { unmark(); if (!found) await openTargetCat(ft, disc); check(); at = 0; return draw(); }
       if (a === 'use' && it) {
         const w = it.want[+b.dataset.k];
         const undo = setAnswer(it.live, w);
@@ -364,11 +373,59 @@
     return (code && boxes.find(b => codeOf(b) === code)) ||
       boxes.find(b => /team conference/i.test(boxLabel(b)) && !(target && target.test(catTitle(b)))) || null;
   }
-  const hasTargetCat = (ft, disc) => questionsOf(ft).some(q => TC().roleOf(q, disc) === 'target');
+  const hasTargetCat = (ft, disc) => questionsOf(ft).some(q => TC().roleOf(q, disc) === 'target' && q.fields.some(f => f.rendered));
 
-  document.addEventListener('wwp:tc1:ping', () => send('wwp:tc1:pong', { ok: true }));
+  // The radio as the page shows it (what Playwright's getByRole('radio', {name: 'Team Conference
+  // Note'}) finds), for when Ext doesn't list it as a field. -> { checked, select() } or null
+  function domRadio(ft) {
+    const root = ft.el && ft.el.dom;
+    if (!root) return null;
+    const nameOf = el => clean(el.getAttribute('aria-label') ||
+      (el.id && (root.querySelector(`label[for="${el.id}"]`) || {}).textContent) ||
+      textOf(el.closest('.x-form-cb-wrap, .x-form-item, .x-field, td, div')));
+    const el = [...root.querySelectorAll('input[type=radio], [role=radio]')].find(x => /team conference note/i.test(nameOf(x)));
+    if (!el) return null;
+    let cmp = null;
+    for (let e = el; e && e !== root && !cmp; e = e.parentElement) { const c = cmpOf(e); if (c && c.setValue && c.getValue) cmp = c; }
+    const checked = () => (cmp ? !!cmp.getValue() : !!(el.checked || el.getAttribute('aria-checked') === 'true' || el.closest('.x-form-cb-checked')));
+    return {
+      el, cmp, checked,
+      select() {
+        if (cmp) { cmp.setValue(true); return; }
+        for (const type of ['mousedown', 'mouseup', 'click']) el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }));
+      },
+    };
+  }
+  function findRadio(ft, disc, code) {
+    const f = teamRadio(ft, disc, code);
+    if (f) return { el: f.el && f.el.dom, cmp: f, checked: () => !!f.getValue(), select: () => f.setValue(true) };
+    return domRadio(ft);
+  }
 
-  document.addEventListener('wwp:tc1:open', async e => {
+  // Click the Weekly Team Conference category in the list on the left (Playwright:
+  // getByRole('option', {name: 'PT Weekly Team Conference'})).
+  async function openTargetCat(ft, disc) {
+    const re = new RegExp(`${disc}\\s+weekly\\s+team\\s+conference`, 'i');
+    const sel = ft.down && ft.down('viewselection');
+    const rec = sel && sel.getStore().getRange().find(r => Object.values(r.data || {}).some(v => typeof v === 'string' && re.test(v)));
+    if (rec) {
+      sel.getSelectionModel().select(rec);
+      sel.fireEvent('itemclick', sel, rec);
+    } else {
+      const root = ft.el && ft.el.dom;
+      const opt = root && [...root.querySelectorAll('[role=option], .x-view-item, .x-boundlist-item, .x-grid-item')]
+        .find(x => re.test(x.textContent || '') && x.offsetParent);
+      if (!opt) return false;
+      for (const type of ['mousedown', 'mouseup', 'click']) opt.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }));
+    }
+    await waitFor(() => hasTargetCat(ft, disc), 8000, 300);
+    await settle(ft, 4000);
+    return hasTargetCat(ft, disc);
+  }
+
+  document.addEventListener('wwp:tc2:ping', () => send('wwp:tc2:pong', { ok: true }));
+
+  document.addEventListener('wwp:tc2:open', async e => {
     const p = read(e);
     try {
       if (!(window.Ext && window.HCS && HCS.viewport && HCS.view && HCS.view.Utils && TC())) throw new Error('WellSky is still loading. Wait for the main screen and try again.');
@@ -402,26 +459,33 @@
       await ensureFullForm(ft);
 
       let intro = '';
-      const radio = teamRadio(ft, p.disc, p.teamCode);
+      const radio = await waitFor(() => findRadio(ft, p.disc, p.teamCode), 5000, 300);
       if (!radio) intro = "<b>Couldn't find Team Conference Note at the top.</b> Select it yourself, then press Check again.";
-      else if (!radio.getValue()) {
-        radio.setValue(true);
-        const h = fsOf(radio) || radio;
-        h.addCls && h.addCls('wwp-tc-ok');
-        intro = '<b>Team Conference Note was not selected; it is now.</b>';
-        status('Selected Team Conference Note; waiting for its category…');
-        await waitFor(() => hasTargetCat(ft, p.disc), 8000, 300);
-        await ensureFullForm(ft);
-        await settle(ft, 6000);
-      } else intro = 'Team Conference Note is selected.';
-      if (radio && !hasTargetCat(ft, p.disc)) intro += ` The ${p.disc} Weekly Team Conference Note category didn't show up yet; press Check again once it does.`;
+      else {
+        const h = radio.cmp ? (fsOf(radio.cmp) || radio.cmp) : null;
+        if (radio.el && radio.el.scrollIntoView) radio.el.scrollIntoView({ block: 'center' });
+        if (!radio.checked()) {
+          radio.select();
+          await sleep(500);
+          intro = radio.checked() ? '<b>Team Conference Note was not selected; it is now.</b>'
+            : "<b>Team Conference Note isn't selected and I couldn't click it.</b> Click it yourself, then press Check again.";
+          if (h && h.addCls) h.addCls('wwp-tc-ok');
+        } else intro = 'Team Conference Note is selected.';
+      }
+      if (radio && radio.checked()) {
+        status('Opening the Weekly Team Conference Note category…');
+        // It can take WellSky a moment to add the category to the list after the radio is set.
+        let shown = false;
+        for (let i = 0; i < 3 && !shown; i++) { shown = await openTargetCat(ft, p.disc); if (!shown) await sleep(800); }
+        if (!shown) intro += ` Click <b>${esc(p.disc)} Weekly Team Conference Note</b> on the left, then press Check again.`;
+      }
 
-      const r = walkthrough(ft, p.disc, intro);
+      const r = walkthrough(ft, p.disc, intro, p.sources);
       status('');
-      send('wwp:tc1:opened', { ok: true, issues: r.issues.length, selected: !!radio,
+      send('wwp:tc2:opened', { ok: true, issues: r.issues.length, selected: !!radio,
         message: `${r.issues.length ? `${r.issues.length} section${r.issues.length > 1 ? 's' : ''} to check` : 'Everything matches'}. Review, then Save the eval yourself.` });
     } catch (err) {
-      send('wwp:tc1:opened', { ok: false, error: err.message });
+      send('wwp:tc2:opened', { ok: false, error: err.message });
     }
   });
 })();
