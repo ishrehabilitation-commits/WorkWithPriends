@@ -1,0 +1,203 @@
+/* WorkWithPriends – Team Conference check: the rules, as pure functions (no
+ * chrome.* or WellSky calls) so they run in Node tests, in the dashboard tab and
+ * in the page (bridge.js), which all share them.
+ *
+ * Each PT (E79) and OT (E81) initial eval needs the "Team Conference Note" radio
+ * at the top selected; selecting it shows the Weekly Team Conference Note
+ * category. That category's questions should match the same questions in the
+ * eval's other categories (Jake, 2026-12-16):
+ *   PT: "PT Current Functional Mobility - Admission Performance/Discharge Goals",
+ *       "Activities of Daily Living", "PT Weekly Team Conference Note"
+ *   OT: "Activities of Daily Living", "Functional Mobility", "OT Weekly Team Conference Note"
+ * Left out for now: the Update/Comment, Weekly Progress Toward Functional Goals
+ * and Plan of Care questions.
+ *
+ * A question here is { id, cat, catNo, qNo, label, kind: 'choice' | 'text', value }:
+ * value is the chosen option's text ("04. Supervision or touching assistance"),
+ * several joined by ", ", or the typed text; '' when blank. */
+(function (root) {
+  'use strict';
+
+  const FORMS = {
+    E79: { disc: 'PT', name: 'Physical Therapy Initial Evaluation LTCH [E79]' },
+    E81: { disc: 'OT', name: 'Occupational Therapy Initial Evaluation LTCH [E81]' },
+  };
+  const formOf = name => {
+    const s = String(name || '');
+    return Object.keys(FORMS).find(k => s.includes(`[${k}]`) || s === FORMS[k].name) || null;
+  };
+
+  const ROLES = {
+    PT: { target: /^pt weekly team conference note$/i,
+      sources: [/^pt current functional mobility/i, /^activities of daily living$/i] },
+    OT: { target: /^ot weekly team conference note$/i,
+      sources: [/^activities of daily living$/i, /^functional mobility$/i] },
+  };
+  const TEAM_CONF = /team conference/i;
+  const IGNORE = /update\s*\/?\s*comment|progress toward(s)? functional goals|plan of care/i;
+
+  // The Weekly Team Conference questions use their own numbers. These are known from the
+  // LTRAX sync (modules/ltrax/wellsky.js, checked 2026-10-23) and win over label matching.
+  const TC_TO_EVAL = {
+    PT: { 9617: 7735, 9619: 7736, 9621: 7737, 9623: 7738, 9625: 7740, 9627: 7741, 9629: 7742 },
+    OT: { 9631: 7754, 9633: 7755, 9635: 7756, 9637: 7761 },
+  };
+
+  const clean = s => String(s == null ? '' : s).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  const norm = s => clean(s).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  // "04. Supervision…" / "88 - Not attempted…" -> "04"; null when the option has no code.
+  const codeOf = v => { const m = clean(v).match(/^0*(\d{1,2})\s*[.\-)]/); return m ? m[1].padStart(2, '0') : null; };
+
+  // Same item, whatever words wrap it: "Sit to Lying - Discharge Goal", "Current: Sit to lying",
+  // "B. Sit to lying" all give "sit to lying". Goals are kept apart from performance.
+  const FILLER = /\b(discharge goals?|goals?|admission performance|performance|current|this week|weekly|status|level|score|pt|ot)\b/g;
+  const ALIASES = [
+    [/\bft\b/g, 'feet'], [/\b2\b/g, 'two'],
+    [/^lying sit on bedside$/, 'lying to sitting on side of bed'],
+    [/^toileting transfer$/, 'toilet transfer'],
+  ];
+  function itemKey(label) {
+    const raw = clean(label).toLowerCase();
+    const goal = /\bgoals?\b/.test(raw);
+    const segs = raw.replace(/\([^)]*\)/g, ' ').split(':').map(s => s
+      .replace(/^\s*(gg\d{4}[a-z]{0,2}|[a-z]\d?)\s*[.)]\s+/, '')
+      .replace(FILLER, ' ').replace(/[^a-z0-9]+/g, ' ').trim());
+    let x = segs.find(Boolean) || '';
+    ALIASES.forEach(([re, to]) => { x = x.replace(re, to); });
+    x = x.replace(/\s+/g, ' ').trim();
+    return x ? (goal ? 'goal|' : '') + x : '';
+  }
+
+  const valueKey = q => (q.kind === 'choice' && codeOf(q.value)) || norm(q.value);
+  const roleOf = (q, disc) => {
+    const r = ROLES[disc];
+    if (!r) return null;
+    if (r.target.test(clean(q.cat))) return 'target';
+    return r.sources.some(re => re.test(clean(q.cat))) ? 'source' : null;
+  };
+
+  /* ---------- HXHFORM REQFLG R (the read the Notes screen does) -> questions ---------- */
+  // JSONDATA joins into [categories, questions]. Unlike caseload's parseFormAnswers this keeps
+  // the blank questions too, and the options that aren't checked, so a blank Team Conference
+  // question still shows up and the Team Conference radio can be found either way.
+  const asArray = r => (!r ? [] : Array.isArray(r) ? r : [r]);
+  function parseForm(text) {
+    const j = typeof text === 'string' ? JSON.parse(text) : text;
+    if (j.RTRNCD && String(j.RTRNCD).trim()) throw new Error('HXHFORM error: ' + j.RTRNCD);
+    const items = JSON.parse('[' + asArray(j.JSONDATA).map(x => (x && x.JSON) || '').join('') + ']');
+    const questions = [], options = [];
+    let cat = '';
+    for (const it of items) {
+      if (it.Type === 'Category') { cat = clean(it.Desc); continue; }
+      if (it.Type !== 'Question' || !it.Response || /cosign|signature/i.test(cat)) continue;
+      const R = it.Response, n = it.RespCount || asArray(R.Code).length;
+      const label = clean(it.Desc);
+      let catNo = 0, qNo = 0, choice = false;
+      const picked = [], typed = [];
+      for (let k = 0; k < n; k++) {
+        const type = String((R.Type || [])[k] || ''), m = /EMRQ(\d{4})(\d{7})(\d{3})/.exec((R.Code || [])[k] || '');
+        if (!m || /^date$/i.test(type)) continue;
+        catNo = catNo || +m[1]; qNo = qNo || +m[2];
+        const desc = clean((R.Desc || [])[k]);
+        if (/radio|check/i.test(type)) {
+          choice = true;
+          const checked = !!(R.Checked || [])[k];
+          options.push({ cat, catNo: +m[1], qNo: +m[2], code: m[0], question: label, label: desc, checked });
+          if (checked) picked.push(desc);
+        } else {
+          const t = clean((R.Text || [])[k]);
+          if (t) typed.push(t);
+        }
+      }
+      if (!qNo) continue;
+      questions.push({ id: `${catNo}|${qNo}`, cat, catNo, qNo, label, kind: choice ? 'choice' : 'text',
+        value: choice ? picked.join(', ') : typed.join(' ') });
+    }
+    return { questions, options };
+  }
+
+  // The "Team Conference Note" option at the top (any category but the Team Conference one).
+  // -> { found, selected, code } ; found false when this form has no such option.
+  function teamConfOption(options, disc) {
+    const r = ROLES[disc];
+    const o = (options || []).find(x => TEAM_CONF.test(x.label) && !(r && r.target.test(clean(x.cat))));
+    return o ? { found: true, selected: !!o.checked, code: o.code, cat: o.cat, question: o.question } : { found: false, selected: null, code: null };
+  }
+
+  /* ---------- the comparison ---------- */
+  // -> { targetCat, issues: [{ q, now, want: [{ value, code, cat }], kind: 'team' | 'shared' }],
+  //      unmatched: [question], compared }
+  //  team:   a Team Conference question that is blank or differs from the eval's own answer
+  //  shared: the same item answered differently in two of the eval's other categories
+  function compare(questions, disc) {
+    const qs = (questions || []).map(q => ({ ...q, key: itemKey(q.label), role: roleOf(q, disc) })).filter(q => q.role);
+    const targets = qs.filter(q => q.role === 'target' && !IGNORE.test(q.label));
+    const sources = qs.filter(q => q.role === 'source');
+    const map = TC_TO_EVAL[disc] || {};
+    const issues = [], unmatched = [];
+    const want = list => {
+      const seen = new Map();
+      list.forEach(s => { const k = valueKey(s); if (k && !seen.has(k)) seen.set(k, { value: s.value, code: s.kind === 'choice' ? codeOf(s.value) : null, cat: s.cat }); });
+      return [...seen.values()];
+    };
+    const keyOfWant = x => x.code || norm(x.value);
+    let compared = 0;
+    for (const t of targets) {
+      const byNo = map[t.qNo] ? sources.filter(s => s.qNo === map[t.qNo] && !s.key.startsWith('goal|')) : [];
+      const match = byNo.length ? byNo : (t.key ? sources.filter(s => s.key === t.key) : []);
+      if (!match.length) { unmatched.push(t); continue; }
+      const w = want(match);
+      if (!w.length) continue;                   // the eval itself is blank there: nothing to copy
+      compared++;
+      const mine = valueKey(t);
+      const others = w.filter(x => keyOfWant(x) !== mine);
+      if (others.length === w.length || w.length > 1) {
+        // blank, different, or the eval's categories disagree (then every other answer is offered)
+        issues.push({ q: t, now: t.value, want: others, kind: 'team', conflict: w.length > 1 });
+      }
+    }
+    // The eval's own categories should agree with each other where they ask the same thing.
+    const groups = new Map();
+    sources.forEach(s => { if (s.key) (groups.get(s.key) || groups.set(s.key, []).get(s.key)).push(s); });
+    for (const list of groups.values()) {
+      if (new Set(list.map(s => s.cat)).size < 2) continue;
+      const vals = want(list);
+      if (vals.length < 2 && list.every(s => valueKey(s))) continue;
+      if (!vals.length) continue;
+      for (const s of list) {
+        const mine = valueKey(s);
+        const others = vals.filter(v => keyOfWant(v) !== mine);
+        if (others.length) issues.push({ q: s, now: s.value, want: others, kind: 'shared' });
+      }
+    }
+    return { targetCat: (targets[0] || {}).cat || null, issues, unmatched, compared };
+  }
+
+  /* ---------- one eval's summary for the list ---------- */
+  // note: { form, desc, ... } from HOHNOTE; parsed: parseForm() result or null when unread.
+  function evalStatus(note, parsed) {
+    const form = formOf(note && note.form);
+    const disc = form ? FORMS[form].disc : null;
+    if (!parsed) return { form, disc, team: null, issues: null, unmatched: 0, read: false };
+    const opt = teamConfOption(parsed.options, disc);
+    let team = opt.found ? opt.selected : null;
+    // The Notes list's Description reads "Team Conference Note" when it's selected.
+    if (team === null && note && typeof note.desc === 'string' && note.desc) team = TEAM_CONF.test(note.desc);
+    const r = compare(parsed.questions, disc);
+    const answeredTeam = parsed.questions.some(q => roleOf(q, disc) === 'target' && q.value);
+    if (team === null && answeredTeam) team = true;
+    return { form, disc, team, teamCode: opt.code, issues: r.issues, unmatched: r.unmatched.length, compared: r.compared,
+      hasTargetCat: !!r.targetCat, read: true };
+  }
+
+  // A note the signed-in user wrote: ENTERBY is the WellSky username (JKELLEY).
+  const wroteIt = (note, userId) => !!userId && String(note && note.byId || '').trim().toUpperCase() === String(userId).trim().toUpperCase();
+  // Initial evals (E79/E81) the user wrote, newest first.
+  const myEvals = (notes, userId) => (notes || []).filter(n => formOf(n.form) && wroteIt(n, userId));
+  // NOTETIME may be HHMM or HHMMSS -> "HHMM"
+  const hhmm = t => String(Number(t) > 9999 ? Math.floor(Number(t) / 100) : Number(t) || 0).padStart(4, '0');
+
+  const api = { FORMS, ROLES, TC_TO_EVAL, IGNORE, formOf, codeOf, itemKey, valueKey, roleOf, parseForm, teamConfOption, compare, evalStatus, wroteIt, myEvals, hhmm, norm, clean };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.WWPTeamConf = api;
+})(typeof window !== 'undefined' ? window : globalThis);

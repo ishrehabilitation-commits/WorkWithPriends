@@ -120,6 +120,8 @@
           by: String(n.ENTERBYNAME || n.NOTELASTUSER || '').trim(), byId: String(n.ENTERBY || '').trim(),
           form: forms.get(String(n.NOTESEQ)) || String(n.TAGDESC || ''), formSeq: Number(n.TMPSEQNUM) || 0,
           status: String(n.STATUSDESC || ''),
+          // The Notes screen's Description column ("Team Conference Note"); the field name isn't confirmed.
+          desc: String(n.NOTEDESC ?? n.NOTEDSC ?? n.DESCRIPTION ?? n.NOTEDESCR ?? '').trim(),
         };
       })
       .filter(n => n.list && n.date)

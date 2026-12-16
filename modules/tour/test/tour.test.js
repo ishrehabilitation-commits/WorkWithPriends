@@ -7,7 +7,7 @@ const ids = (steps) => steps.map((s) => s.id);
 
 test('a new user gets the whole tour in order', () => {
   const steps = T.stepsFor(undefined);
-  assert.deepEqual(ids(steps), ['intro', 'minutes', 'gg', 'ltrax', 'census', 'caseload', 'evalfill',
+  assert.deepEqual(ids(steps), ['intro', 'minutes', 'gg', 'ltrax', 'census', 'caseload', 'evalfill', 'teamconf',
     'gear', 'hideTab', 'showTab', 'done', 'checknow', 'complete']);
   assert.deepEqual(ids(T.stepsFor({})), ids(steps));
 });
@@ -57,4 +57,8 @@ test('every step that waits on a tab names one, and targets are set where needed
     if (s.wait === 'tabToggled' || s.wait === 'tabRestored') assert.ok(s.tab, s.id);
     if (s.wait && s.wait !== 'checkNow') assert.ok(s.target, s.id);
   }
+});
+
+test('someone who finished version 1 sees only the Team Conf step', () => {
+  assert.deepEqual(ids(T.stepsFor({ version: 1 })), ['whatsnew', 'teamconf', 'whatsnewDone']);
 });
