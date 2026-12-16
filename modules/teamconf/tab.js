@@ -193,17 +193,17 @@
 
     // ---------- open one eval (bridge.js, page world) ----------
     const ping = (ms = 500) => new Promise(resolve => {
-      const t = setTimeout(() => { document.removeEventListener('wwp:tc2:pong', on); resolve(false); }, ms);
-      const on = () => { clearTimeout(t); document.removeEventListener('wwp:tc2:pong', on); resolve(true); };
-      document.addEventListener('wwp:tc2:pong', on);
-      document.dispatchEvent(new CustomEvent('wwp:tc2:ping'));
+      const t = setTimeout(() => { document.removeEventListener('wwp:tc3:pong', on); resolve(false); }, ms);
+      const on = () => { clearTimeout(t); document.removeEventListener('wwp:tc3:pong', on); resolve(true); };
+      document.addEventListener('wwp:tc3:pong', on);
+      document.dispatchEvent(new CustomEvent('wwp:tc3:ping'));
     });
     async function ensureBridge() {
       if (await ping()) return true;
       await chrome.runtime.sendMessage({ type: 'wwp:injectTeamConf' }).catch(() => null);
       return ping(1000);
     }
-    document.addEventListener('wwp:tc2:status', e => {
+    document.addEventListener('wwp:tc3:status', e => {
       try { const d = JSON.parse(e.detail); if (d.msg) ctx.toast(d.msg, d.err); } catch { /* ignore */ }
     });
     let opening = false;
@@ -218,13 +218,13 @@
       }
       setStatus(`${r.p.name}: opening the ${r.st.disc} eval…`);
       const done = new Promise(resolve => {
-        const t = setTimeout(() => { document.removeEventListener('wwp:tc2:opened', on); resolve({ ok: false, error: 'WellSky took too long to open the eval. Try again.' }); }, 90000);
-        const on = e => { clearTimeout(t); document.removeEventListener('wwp:tc2:opened', on); try { resolve(JSON.parse(e.detail)); } catch { resolve({ ok: false, error: 'No answer from WellSky.' }); } };
-        document.addEventListener('wwp:tc2:opened', on);
+        const t = setTimeout(() => { document.removeEventListener('wwp:tc3:opened', on); resolve({ ok: false, error: 'WellSky took too long to open the eval. Try again.' }); }, 90000);
+        const on = e => { clearTimeout(t); document.removeEventListener('wwp:tc3:opened', on); try { resolve(JSON.parse(e.detail)); } catch { resolve({ ok: false, error: 'No answer from WellSky.' }); } };
+        document.addEventListener('wwp:tc3:opened', on);
       });
       ctx.hide();
-      document.dispatchEvent(new CustomEvent('wwp:tc2:open', { detail: JSON.stringify({
-        lv6: state.facility, account: r.p.acct, mrn: r.p.mrn || '', noteSeq: r.note.seq, noteDate: r.note.date,
+      document.dispatchEvent(new CustomEvent('wwp:tc3:open', { detail: JSON.stringify({
+        lv6: state.facility, account: r.p.acct, name: r.p.rawName || r.p.name, mrn: r.p.mrn || '', noteSeq: r.note.seq, noteDate: r.note.date,
         noteTime: TC.hhmm(r.note.time), form: TC.FORMS[r.st.form].name, formCode: r.st.form, disc: r.st.disc, teamCode: r.st.teamCode || null, sources: r.sources || [],
       }) }));
       const res = await done;
