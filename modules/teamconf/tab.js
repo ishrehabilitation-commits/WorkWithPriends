@@ -59,7 +59,7 @@
           : s.team === true ? '<span class="tc-ok">✓ Selected</span>'
           : s.team === false ? '<span class="tc-bad">✗ Not selected</span>' : '<span class="tc-warn">? Check</span>';
         const n = s.issues ? s.issues.length : 0;
-        const secs = r.err ? esc(r.err)
+        const secs = r.err ? `<span class="tc-bad">${esc(r.err)}</span>`
           : !s.hasTargetCat && s.team !== true ? '<span class="tc-muted">Shows once selected</span>'
           : n ? `<span class="tc-bad" title="${esc(s.issues.map(x => `${x.q.label}: ${x.now || 'blank'} → ${x.want.map(w => w.code || w.value).join(' / ')}`).join('\n'))}">${n} to fix</span>`
           : '<span class="tc-ok">✓ Match</span>';
@@ -83,9 +83,14 @@
         const userId = await getUserId();
         $('.tc-who').textContent = userId;
         const census = await loadCensus(fac, 1, setStatus);
-        const patients = census.patients.filter(p => (p.PT && p.PT.evalDate) || (p.OT && p.OT.evalDate));
+        // Every in-house patient: the census's own eval lookup can miss (Jake, 12/16: the list came
+        // back empty), and the Notes list is what decides whose eval it is anyway.
+        const patients = census.patients.slice();
         const today = CL.ymd(new Date());
         const back = CL.addDays(today, -90);
+        const stats = state.stats = { patients: patients.length, notesFailed: 0, noteError: '', evals: 0, mine: 0, readFailed: 0, readError: '' };
+        const reads = [];
+        // 1. Each patient's Notes list, a few at a time.
         const queue = patients.slice();
         let done = 0;
         await Promise.all(Array.from({ length: 4 }, async () => {
@@ -93,27 +98,54 @@
             const p = queue.shift();
             setStatus(`Reading notes… ${++done} of ${patients.length}`);
             try {
-              const from = Math.max(back, Number(p.admitDate) || back);
+              const adm = Number(p.admitDate);
+              const from = adm >= 19000101 && adm <= today ? Math.max(back, adm) : back;
               const res = await json('/Interactant/get/HOHNOTE', CL.buildNotesBody({ userId, token, facility: fac, account: p.acct, from, to: today }));
               if (!res.ok) throw new Error(`HTTP ${res.status}`);
-              for (const note of TC.myEvals(CL.parseNotes(res.text), userId)) {
-                const row = { p, note, st: TC.evalStatus(note, null) };
-                try {
-                  const r = await json('/Interactant/get/HXHFORM', CL.buildFormReadBody({ userId, token, facility: fac,
-                    account: p.acct, formCode: row.st.form, note }));
-                  if (!r.ok) throw new Error(`HTTP ${r.status}`);
-                  row.st = TC.evalStatus(note, TC.parseForm(r.text));
-                } catch (e) { row.err = 'Couldn\'t read the eval'; }
-                if (gen === state.gen) state.rows.push(row);
-              }
-            } catch (e) { /* this patient's notes didn't load; the rest still count */ }
-            if (gen === state.gen) { sortRows(); render(); }
+              const notes = CL.parseNotes(res.text);
+              stats.evals += notes.filter(n => TC.formOf(n.form)).length;
+              for (const note of TC.myEvals(notes, userId)) reads.push({ p, note, st: TC.evalStatus(note, null) });
+            } catch (e) {
+              stats.notesFailed++; stats.noteError = stats.noteError || e.message;
+              console.info('[WWP teamconf] notes failed', p.acct, e.message);
+            }
           }
         }));
         if (gen !== state.gen) return;
+        stats.mine = reads.length;
+        state.rows = reads; sortRows(); render();
+        // 2. Each eval, read like the Notes screen does (HXHFORM R). One at a time: an eval is a big
+        //    form, and a failed read gets one more try.
+        let n = 0;
+        for (const row of reads) {
+          if (gen !== state.gen) return;
+          setStatus(`Reading evals… ${++n} of ${reads.length}`);
+          for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+              const r = await json('/Interactant/get/HXHFORM', CL.buildFormReadBody({ userId, token, facility: fac,
+                account: row.p.acct, formCode: row.st.form, note: row.note }));
+              if (!r.ok) throw new Error(`HTTP ${r.status}`);
+              row.st = TC.evalStatus(row.note, TC.parseForm(r.text));
+              row.err = null;
+              break;
+            } catch (e) {
+              row.err = `Couldn't read the eval: ${e.message}`.slice(0, 160);
+              console.info('[WWP teamconf] eval read failed', row.st.form, row.note.date, e.message);
+            }
+          }
+          if (row.err) { stats.readFailed++; stats.readError = stats.readError || row.err; }
+          render();
+        }
         state.loaded = true;
         const flagged = state.rows.filter(needs).length;
-        setStatus(state.rows.length ? `${state.rows.length} eval${state.rows.length > 1 ? 's' : ''} checked, ${flagged} need${flagged === 1 ? 's' : ''} something.` : '');
+        const problems = [
+          stats.notesFailed ? `Notes didn't load for ${stats.notesFailed} patient(s) (${stats.noteError}).` : '',
+          stats.readFailed ? `${stats.readFailed} eval(s) couldn't be read (${stats.readError.replace(/^Couldn't read the eval: /, '')}).` : '',
+        ].filter(Boolean).join(' ');
+        setStatus(state.rows.length
+          ? `${state.rows.length} of your eval${state.rows.length > 1 ? 's' : ''} checked, ${flagged} need${flagged === 1 ? 's' : ''} something. ${problems}`
+          : `Checked ${stats.patients} patients: ${stats.evals} PT/OT eval(s) in their notes, none written by ${userId}. ${problems}`,
+          !!problems);
       } catch (e) {
         setStatus(e.message, true);
       } finally {
