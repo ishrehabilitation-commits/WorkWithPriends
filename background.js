@@ -121,6 +121,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   return true;
 });
 
+// Team Conf's rules for the dashboard itself (the extension's world), when the tab finds them missing.
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg?.type !== "wwp:injectTeamConfRules" || sender.id !== chrome.runtime.id || !sender.tab?.id) return;
+  if (!/^https:\/\/[^/]+\.specialtycare\.wellsky\.com\//.test(sender.url ?? "")) return;
+  chrome.scripting
+    .executeScript({ target: { tabId: sender.tab.id, frameIds: [sender.frameId ?? 0] }, files: ["modules/teamconf/teamconf-data.js"] })
+    .then(() => sendResponse({ ok: true }))
+    .catch((e) => sendResponse({ ok: false, error: e.message }));
+  return true;
+});
+
 // Team Conf: same idea for its page helper (rules first, then the bridge).
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.type !== "wwp:injectTeamConf" || sender.id !== chrome.runtime.id || !sender.tab?.id) return;

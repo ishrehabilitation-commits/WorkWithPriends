@@ -154,7 +154,11 @@ picker in the header applies to every tab.
   left out. **Open & fix** opens the eval like you would (Notes > Update >
   Update), refuses a note someone else wrote, selects Team Conference Note when
   it isn't, and steps through each section with a **Use 03 (…)** button and
-  Undo. Nothing is saved: review and press Save. Evals are read with HXHFORM R.
+  Undo. Nothing is saved: review and press Save. Evals are read with HXHFORM R
+  (its JSON has holes in arrays, filled with null before parsing). Whether Team
+  Conference Note is selected also comes from one HXHFRPT report for question
+  9808 (response 1): an eval in the results has it, one of yours missing from
+  them doesn't.
   Page events are `wwp:tc1:*` (bump with every `bridge.js` change). Tests:
   `node --test modules/teamconf/test/*.test.js`.
 
