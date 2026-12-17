@@ -151,7 +151,10 @@ picker in the header applies to every tab.
   sync), then by label; GG answers compare by their code. The eval's own
   categories are also flagged where they answer the same item differently.
   Update/Comment, Weekly Progress Toward Functional Goals and Plan of Care are
-  left out. **Open & fix** opens the eval like you would (Notes > Update >
+  left out. A GG item left blank (PT: sit to lying, lying to sitting, sit to
+  stand, chair/bed-to-chair, walk 10/50/150 ft; OT: eating, oral hygiene,
+  toileting hygiene, toilet transfer, wash upper body) with no score anywhere
+  else in the eval gets **88** suggested. **Open & fix** opens the eval like you would (Notes > Update >
   Update), refuses a note someone else wrote, selects Team Conference Note when
   it isn't, and steps through each section with a **Use 03 (…)** button and
   Undo. Nothing is saved: review and press Save. Evals are read with HXHFORM R
@@ -159,7 +162,7 @@ picker in the header applies to every tab.
   Conference Note is selected also comes from one HXHFRPT report for question
   9808 (response 1): an eval in the results has it, one of yours missing from
   them doesn't.
-  Page events are `wwp:tc5:*` (bump with every `bridge.js` change). Tests:
+  Page events are `wwp:tc6:*` (bump with every `bridge.js` change). Tests:
   `node --test modules/teamconf/test/*.test.js`.
 
 **Settings** (the gear in the header) are saved per WellSky user name in this
