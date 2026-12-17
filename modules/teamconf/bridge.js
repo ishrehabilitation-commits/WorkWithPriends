@@ -9,18 +9,18 @@
  *      answers (rules in teamconf-data.js) and steps through each question that
  *      is blank or doesn't match, with a button to use the eval's answer.
  * Nothing is saved: you review and press Save. Only notes you wrote are opened.
- * Events are "wwp:tc3:*" (bump the number whenever this file changes, as the
+ * Events are "wwp:tc4:*" (bump the number whenever this file changes, as the
  * Caseload bridge does: a page open before an update keeps the old bridge).
- *   wwp:tc3:open {lv6, account, mrn, noteSeq, noteDate, noteTime, form, disc, teamCode, sources}
+ *   wwp:tc4:open {lv6, account, mrn, noteSeq, noteDate, noteTime, form, disc, teamCode, sources}
  *     sources: the eval's saved Functional Mobility / ADL answers (teamconf-data.js questions),
  *     read by the dashboard, since only one category shows on the page at a time.
- *     -> wwp:tc3:status {msg, err} …, wwp:tc3:opened {ok, error, message, issues}
+ *     -> wwp:tc4:status {msg, err} …, wwp:tc4:opened {ok, error, message, issues}
  * The form-finding helpers are the Caseload bridge's (modules/caseload/bridge.js),
  * which found that WellSky's note fields are best found from the page.
  */
 (() => {
-  if (window.__wwpTeamConfBridge3) return;
-  window.__wwpTeamConfBridge3 = true;
+  if (window.__wwpTeamConfBridge4) return;
+  window.__wwpTeamConfBridge4 = true;
   const TC = () => window.WWPTeamConf;
   const send = (type, detail) => document.dispatchEvent(new CustomEvent(type, { detail: JSON.stringify(detail) }));
   const read = e => { try { return JSON.parse(e.detail); } catch (err) { return {}; } };
@@ -34,7 +34,7 @@
     return null;
   }
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const status = (msg, err) => send('wwp:tc3:status', { msg, err: !!err });
+  const status = (msg, err) => send('wwp:tc4:status', { msg, err: !!err });
 
   // ---------- 1. Chart > Notes ----------
   const load = (model, params) => new Promise((resolve, reject) => HCS.load(model, {
@@ -221,7 +221,12 @@
     let last = null, since = 0;
     const end = Date.now() + 30000;
     while (Date.now() < end) {
-      const c = noteTabs(p).find(hasQuestions) || null;
+      let c = noteTabs(p).find(hasQuestions) || null;
+      // No tab header matched: the tab holding the shown Team Conference radio is the note.
+      if (!c && Date.now() > end - 24000) {
+        const r = teamRadios().filter(shownCmp).map(x => document.getElementById(panelIdOf(x) || '')).find(Boolean);
+        c = r ? tabOfPanel(r) : null;
+      }
       if (c && c === last && alive(c)) { if (Date.now() - since >= 1500) return c; }
       else { last = c; since = Date.now(); }
       await sleep(250);
@@ -414,7 +419,23 @@
       },
     };
   }
+  // Jake's debug (12/17): Ext.ComponentQuery.query('radio') lists it, visible, named
+  // "HCSclinicalformpanel-<N>EMRQ10240009808001" with boxLabel "Team Conference Note". The
+  // name's prefix is the form panel it sits in, which also tells which note it belongs to.
+  const TEAM_NAME = /^(HCSclinicalformpanel-\d+)EMRQ\d{4}0009808\d{3}$/;
+  const teamRadios = () => Ext.ComponentQuery.query('radio').filter(r => !r.destroyed && !r.isDestroyed &&
+    (TEAM_NAME.test(String(r.name || (r.getName && r.getName()) || '')) || /^team conference note$/i.test(clean(r.boxLabel))));
+  const panelIdOf = r => (TEAM_NAME.exec(String(r.name || (r.getName && r.getName()) || '')) || [])[1] || null;
+  const shownCmp = c => { try { return c.isVisible(true); } catch (e) { return !!(c.el && c.el.dom.offsetParent); } };
+  function radioIn(ft) {
+    const fp = ft && formPanelOf(ft);
+    const all = teamRadios();
+    return (fp && all.find(r => panelIdOf(r) === fp.id)) ||
+      (ft && ft.el && all.find(r => r.el && ft.el.dom.contains(r.el.dom))) || null;
+  }
   function findRadio(ft, disc, code) {
+    const g = radioIn(ft);
+    if (g) return { el: g.el && g.el.dom, cmp: g, checked: () => !!g.getValue(), select: () => { g.setValue(true); g.fireEvent('change', g, true, false); } };
     const f = teamRadio(ft, disc, code);
     if (f) return { el: f.el && f.el.dom, cmp: f, checked: () => !!f.getValue(), select: () => f.setValue(true) };
     return domRadio(ft);
@@ -441,9 +462,9 @@
     return hasTargetCat(ft, disc);
   }
 
-  document.addEventListener('wwp:tc3:ping', () => send('wwp:tc3:pong', { ok: true }));
+  document.addEventListener('wwp:tc4:ping', () => send('wwp:tc4:pong', { ok: true }));
 
-  document.addEventListener('wwp:tc3:open', async e => {
+  document.addEventListener('wwp:tc4:open', async e => {
     const p = read(e);
     try {
       if (!(window.Ext && window.HCS && HCS.viewport && HCS.view && HCS.view.Utils && TC())) throw new Error('WellSky is still loading. Wait for the main screen and try again.');
@@ -478,6 +499,8 @@
 
       let intro = '';
       const radio = await waitFor(() => findRadio(ft, p.disc, p.teamCode), 5000, 300);
+      if (!radio) console.info('[WWP teamconf] radio not found', { tab: ft.id, panel: (formPanelOf(ft) || {}).id,
+        radios: teamRadios().map(r => ({ id: r.id, name: r.name, shown: shownCmp(r), panel: panelIdOf(r) })) });
       if (!radio) intro = "<b>Couldn't find Team Conference Note at the top.</b> Select it yourself, then press Check again.";
       else {
         const h = radio.cmp ? (fsOf(radio.cmp) || radio.cmp) : null;
@@ -500,10 +523,10 @@
 
       const r = walkthrough(ft, p.disc, intro, p.sources, p);
       status('');
-      send('wwp:tc3:opened', { ok: true, issues: r.issues.length, selected: !!radio,
+      send('wwp:tc4:opened', { ok: true, issues: r.issues.length, selected: !!radio,
         message: `${r.issues.length ? `${r.issues.length} section${r.issues.length > 1 ? 's' : ''} to check` : 'Everything matches'}. Review, then Save the eval yourself.` });
     } catch (err) {
-      send('wwp:tc3:opened', { ok: false, error: err.message });
+      send('wwp:tc4:opened', { ok: false, error: err.message });
     }
   });
 })();
