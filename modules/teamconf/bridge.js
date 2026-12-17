@@ -9,18 +9,18 @@
  *      answers (rules in teamconf-data.js) and steps through each question that
  *      is blank or doesn't match, with a button to use the eval's answer.
  * Nothing is saved: you review and press Save. Only notes you wrote are opened.
- * Events are "wwp:tc5:*" (bump the number whenever this file changes, as the
+ * Events are "wwp:tc6:*" (bump the number whenever this file changes, as the
  * Caseload bridge does: a page open before an update keeps the old bridge).
- *   wwp:tc5:open {lv6, account, mrn, noteSeq, noteDate, noteTime, form, disc, teamCode, sources}
+ *   wwp:tc6:open {lv6, account, mrn, noteSeq, noteDate, noteTime, form, disc, teamCode, sources}
  *     sources: the eval's saved Functional Mobility / ADL answers (teamconf-data.js questions),
  *     read by the dashboard, since only one category shows on the page at a time.
- *     -> wwp:tc5:status {msg, err} …, wwp:tc5:opened {ok, error, message, issues}
+ *     -> wwp:tc6:status {msg, err} …, wwp:tc6:opened {ok, error, message, issues}
  * The form-finding helpers are the Caseload bridge's (modules/caseload/bridge.js),
  * which found that WellSky's note fields are best found from the page.
  */
 (() => {
-  if (window.__wwpTeamConfBridge5) return;
-  window.__wwpTeamConfBridge5 = true;
+  if (window.__wwpTeamConfBridge6) return;
+  window.__wwpTeamConfBridge6 = true;
   const TC = () => window.WWPTeamConf;
   const send = (type, detail) => document.dispatchEvent(new CustomEvent(type, { detail: JSON.stringify(detail) }));
   const read = e => { try { return JSON.parse(e.detail); } catch (err) { return {}; } };
@@ -34,7 +34,7 @@
     return null;
   }
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const status = (msg, err) => send('wwp:tc5:status', { msg, err: !!err });
+  const status = (msg, err) => send('wwp:tc6:status', { msg, err: !!err });
 
   // ---------- 1. Chart > Notes ----------
   const load = (model, params) => new Promise((resolve, reject) => HCS.load(model, {
@@ -349,7 +349,9 @@
       const it = items[at];
       holder = await showField(ft, it.live.fields[0]);
       if (holder && !it.done) { holder.addCls('wwp-tc-hl'); marked.add(holder); }
-      const why = it.kind === 'shared'
+      const why = it.kind === 'blank'
+        ? 'This GG item is blank, and the eval has no score for it anywhere. Use <b>88</b> (not attempted due to medical condition or safety concerns) if it wasn\'t attempted.'
+        : it.kind === 'shared'
         ? `The eval answers this differently in ${it.want.map(w => esc(shortCat(w.cat))).join(' and ')}. These should match.`
         : it.conflict ? 'The eval\'s own categories disagree here, so pick the right one.'
         : `The eval says <b>${esc(it.want[0].value)}</b> in ${esc(shortCat(it.want[0].cat))}.`;
@@ -357,7 +359,7 @@
         <div class="q">${esc(it.live.label || it.q.label)} <span style="font-weight:400;color:#bbb">· ${esc(shortCat(it.live.cat))}</span></div>
         <div>Now: ${shown(it.live.value)}. ${why}</div>
         ${it.done ? `<div style="color:#81c995;font-weight:600;margin-top:4px">✓ Changed to ${esc(it.done.value)} <button data-a="undo">Undo</button></div>`
-          : `<div class="row">${it.want.map((w, k) => `<button class="use" data-a="use" data-k="${k}">Use ${esc(w.code || w.value)} (${esc(shortCat(w.cat))})</button>`).join('')}</div>`}
+          : `<div class="row">${it.want.map((w, k) => `<button class="use" data-a="use" data-k="${k}">Use ${esc(w.code || w.value)}${w.blank88 ? '' : ` (${esc(shortCat(w.cat))})`}</button>`).join('')}</div>`}
         <div class="row"><span>${at + 1} of ${items.length} to check. Nothing is saved until you press Save.</span>
           <button data-a="prev" ${at ? '' : 'disabled'}>Back</button><button data-a="next" ${at < items.length - 1 ? '' : 'disabled'}>Next</button>
           <button data-a="recheck" title="Compare again after your own edits">Check again</button><button class="p" data-a="done">Done</button></div>`;
@@ -484,9 +486,9 @@
     return hasTargetCat(ft, disc);
   }
 
-  document.addEventListener('wwp:tc5:ping', () => send('wwp:tc5:pong', { ok: true }));
+  document.addEventListener('wwp:tc6:ping', () => send('wwp:tc6:pong', { ok: true }));
 
-  document.addEventListener('wwp:tc5:open', async e => {
+  document.addEventListener('wwp:tc6:open', async e => {
     const p = read(e);
     try {
       if (!(window.Ext && window.HCS && HCS.viewport && HCS.view && HCS.view.Utils && TC())) throw new Error('WellSky is still loading. Wait for the main screen and try again.');
@@ -547,10 +549,10 @@
 
       const r = walkthrough(ft, p.disc, intro, p.sources, p);
       status('');
-      send('wwp:tc5:opened', { ok: true, issues: r.issues.length, selected: !!radio,
+      send('wwp:tc6:opened', { ok: true, issues: r.issues.length, selected: !!radio,
         message: `${r.issues.length ? `${r.issues.length} section${r.issues.length > 1 ? 's' : ''} to check` : 'Everything matches'}. Review, then Save the eval yourself.` });
     } catch (err) {
-      send('wwp:tc5:opened', { ok: false, error: err.message });
+      send('wwp:tc6:opened', { ok: false, error: err.message });
     }
   });
 })();

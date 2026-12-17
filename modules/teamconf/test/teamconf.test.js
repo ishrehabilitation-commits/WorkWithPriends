@@ -141,3 +141,27 @@ test('evalStatus: the report decides when the eval itself can\'t be read', () =>
   assert.equal(TC.evalStatus(note, null, true).team, true);
   assert.equal(TC.evalStatus(note, TC.parseForm(ptEval({ team: true })), false).team, true);  // the eval wins
 });
+
+test('a blank GG item with no score anywhere gets 88 suggested', () => {
+  const form = wrap([
+    { Type: 'Category', Desc: 'PT Current Functional Mobility - Admission Performance/Discharge Goals' },
+    radio(1023, 7741, 'Walk 50 feet with two turns', GG, '03. Partial/moderate assistance'),
+    radio(1023, 7742, 'Walk 150 feet', GG, undefined),
+    { Type: 'Category', Desc: 'PT Weekly Team Conference Note' },
+    radio(1126, 9627, 'Walk 50 feet with two turns: Once standing, the ability to walk at least 50 feet and make two turns', GG, '03. Partial/moderate assistance'),
+    radio(1126, 9629, 'Walk 150 feet: Once standing, the ability to walk at least 150 feet', GG, undefined),
+    radio(1126, 9660, 'Something new', GG, undefined),
+  ]);
+  const r = TC.compare(TC.parseForm(form).questions, 'PT');
+  const blank = r.issues.filter(i => i.kind === 'blank');
+  assert.deepEqual(blank.map(i => i.q.qNo).sort(), [7742, 9629]);
+  assert.ok(blank.every(i => i.want[0].code === '88'));
+  assert.ok(!r.issues.some(i => i.q.qNo === 9627));      // matches the eval
+  assert.ok(!r.issues.some(i => i.q.qNo === 9660));      // not a GG item
+  // OT: Wash Upper Body blank in the Team Conference note, nothing in the eval
+  const ot = wrap([
+    { Type: 'Category', Desc: 'OT Weekly Team Conference Note' },
+    radio(1128, 9639, 'Wash Upper Body: The ability to wash, rinse, and dry the face', GG, undefined),
+  ]);
+  assert.equal(TC.compare(TC.parseForm(ot).questions, 'OT').issues[0].want[0].code, '88');
+});

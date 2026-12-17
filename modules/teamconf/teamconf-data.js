@@ -34,6 +34,16 @@
       sources: [/^activities of daily living$/i, /^functional mobility$/i] },
   };
   const TEAM_CONF = /team conference/i;
+  // The GG items each Weekly Team Conference Note scores (Jake, 12/17). One left blank, with no
+  // answer anywhere in the eval to copy, gets 88 suggested (Not attempted due to medical
+  // condition or safety concerns).
+  const GG_ITEMS = {
+    PT: ['sit to lying', 'lying to sitting on side of bed', 'sit to stand', 'chair bed to chair transfer',
+      'walk 10 feet', 'walk 50 feet with two turns', 'walk 150 feet'],
+    OT: ['eating', 'oral hygiene', 'toileting hygiene', 'toilet transfer', 'wash upper body'],
+  };
+  const NOT_ATTEMPTED = { value: '88. Not attempted due to medical condition or safety concerns', code: '88', cat: 'blank on the eval', blank88: true };
+  const isGG = (q, disc) => !!q.key && !q.key.startsWith('goal|') && (GG_ITEMS[disc] || []).includes(q.key);
   const IGNORE = /update\s*\/?\s*comment|progress toward(s)? functional goals|plan of care/i;
 
   // The Weekly Team Conference questions use their own numbers. These are known from the
@@ -167,8 +177,11 @@
     for (const t of targets) {
       const byNo = map[t.qNo] ? sources.filter(s => s.qNo === map[t.qNo] && !s.key.startsWith('goal|')) : [];
       const match = byNo.length ? byNo : (t.key ? sources.filter(s => s.key === t.key) : []);
+      const gg = isGG(t, disc) || !!map[t.qNo];
+      const w = match.length ? want(match) : [];
+      // Blank everywhere (or not asked elsewhere in the eval): a GG item gets 88 suggested.
+      if (!w.length && gg && !valueKey(t)) { issues.push({ q: t, now: t.value, want: [NOT_ATTEMPTED], kind: 'blank' }); continue; }
       if (!match.length) { unmatched.push(t); continue; }
-      const w = want(match);
       if (!w.length) continue;                   // the eval itself is blank there: nothing to copy
       compared++;
       const mine = valueKey(t);
@@ -182,10 +195,16 @@
     const groups = new Map();
     sources.forEach(s => { if (s.key) (groups.get(s.key) || groups.set(s.key, []).get(s.key)).push(s); });
     for (const list of groups.values()) {
-      if (new Set(list.map(s => s.cat)).size < 2) continue;
+      if (new Set(list.map(s => s.cat)).size < 2) {
+        list.filter(x => isGG(x, disc) && !valueKey(x)).forEach(x => issues.push({ q: x, now: x.value, want: [NOT_ATTEMPTED], kind: 'blank' }));
+        continue;
+      }
       const vals = want(list);
       if (vals.length < 2 && list.every(s => valueKey(s))) continue;
-      if (!vals.length) continue;
+      if (!vals.length) {
+        list.filter(x => isGG(x, disc)).forEach(x => issues.push({ q: x, now: x.value, want: [NOT_ATTEMPTED], kind: 'blank' }));
+        continue;
+      }
       for (const s of list) {
         const mine = valueKey(s);
         const others = vals.filter(v => keyOfWant(v) !== mine);
@@ -260,7 +279,7 @@
   // NOTETIME may be HHMM or HHMMSS -> "HHMM"
   const hhmm = t => String(Number(t) > 9999 ? Math.floor(Number(t) / 100) : Number(t) || 0).padStart(4, '0');
 
-  const api = { TEAM_Q, buildTeamReportBody, parseTeamReport, reportSays, looseJson, FORMS, ROLES, TC_TO_EVAL, IGNORE, formOf, codeOf, itemKey, valueKey, roleOf, parseForm, teamConfOption, compare, evalStatus, wroteIt, myEvals, hhmm, norm, clean };
+  const api = { GG_ITEMS, NOT_ATTEMPTED, TEAM_Q, buildTeamReportBody, parseTeamReport, reportSays, looseJson, FORMS, ROLES, TC_TO_EVAL, IGNORE, formOf, codeOf, itemKey, valueKey, roleOf, parseForm, teamConfOption, compare, evalStatus, wroteIt, myEvals, hhmm, norm, clean };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WWPTeamConf = api;
 })(typeof window !== 'undefined' ? window : globalThis);
