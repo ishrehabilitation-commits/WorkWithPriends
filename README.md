@@ -159,7 +159,7 @@ picker in the header applies to every tab.
   Conference Note is selected also comes from one HXHFRPT report for question
   9808 (response 1): an eval in the results has it, one of yours missing from
   them doesn't.
-  Page events are `wwp:tc3:*` (bump with every `bridge.js` change). Tests:
+  Page events are `wwp:tc4:*` (bump with every `bridge.js` change). Tests:
   `node --test modules/teamconf/test/*.test.js`.
 
 **Settings** (the gear in the header) are saved per WellSky user name in this
