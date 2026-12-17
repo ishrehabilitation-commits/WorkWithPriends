@@ -9,18 +9,18 @@
  *      answers (rules in teamconf-data.js) and steps through each question that
  *      is blank or doesn't match, with a button to use the eval's answer.
  * Nothing is saved: you review and press Save. Only notes you wrote are opened.
- * Events are "wwp:tc4:*" (bump the number whenever this file changes, as the
+ * Events are "wwp:tc5:*" (bump the number whenever this file changes, as the
  * Caseload bridge does: a page open before an update keeps the old bridge).
- *   wwp:tc4:open {lv6, account, mrn, noteSeq, noteDate, noteTime, form, disc, teamCode, sources}
+ *   wwp:tc5:open {lv6, account, mrn, noteSeq, noteDate, noteTime, form, disc, teamCode, sources}
  *     sources: the eval's saved Functional Mobility / ADL answers (teamconf-data.js questions),
  *     read by the dashboard, since only one category shows on the page at a time.
- *     -> wwp:tc4:status {msg, err} …, wwp:tc4:opened {ok, error, message, issues}
+ *     -> wwp:tc5:status {msg, err} …, wwp:tc5:opened {ok, error, message, issues}
  * The form-finding helpers are the Caseload bridge's (modules/caseload/bridge.js),
  * which found that WellSky's note fields are best found from the page.
  */
 (() => {
-  if (window.__wwpTeamConfBridge4) return;
-  window.__wwpTeamConfBridge4 = true;
+  if (window.__wwpTeamConfBridge5) return;
+  window.__wwpTeamConfBridge5 = true;
   const TC = () => window.WWPTeamConf;
   const send = (type, detail) => document.dispatchEvent(new CustomEvent(type, { detail: JSON.stringify(detail) }));
   const read = e => { try { return JSON.parse(e.detail); } catch (err) { return {}; } };
@@ -34,7 +34,7 @@
     return null;
   }
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const status = (msg, err) => send('wwp:tc4:status', { msg, err: !!err });
+  const status = (msg, err) => send('wwp:tc5:status', { msg, err: !!err });
 
   // ---------- 1. Chart > Notes ----------
   const load = (model, params) => new Promise((resolve, reject) => HCS.load(model, {
@@ -224,8 +224,8 @@
       let c = noteTabs(p).find(hasQuestions) || null;
       // No tab header matched: the tab holding the shown Team Conference radio is the note.
       if (!c && Date.now() > end - 24000) {
-        const r = teamRadios().filter(shownCmp).map(x => document.getElementById(panelIdOf(x) || '')).find(Boolean);
-        c = r ? tabOfPanel(r) : null;
+        const r = teamRadios().filter(shownCmp)[0];
+        c = r ? noteOfRadio(r) : null;
       }
       if (c && c === last && alive(c)) { if (Date.now() - since >= 1500) return c; }
       else { last = c; since = Date.now(); }
@@ -312,7 +312,7 @@
   function walkthrough(ft0, disc, intro, saved, p) {
     let ft = ft0;
     // The note's tab can be rebuilt; find it again when it is.
-    const live = () => { if (!alive(ft)) { const t = noteTabs(p)[0]; if (t) ft = t; } return ft; };
+    const live = () => { if (!alive(ft)) { const t = settleOnRadioNote(noteTabs(p)[0] || ft); if (t) ft = t; } return ft; };
     ensureCss();
     document.querySelectorAll('.wwp-tc-bar').forEach(x => x.remove());
     const bar = document.createElement('div');
@@ -431,7 +431,29 @@
     const fp = ft && formPanelOf(ft);
     const all = teamRadios();
     return (fp && all.find(r => panelIdOf(r) === fp.id)) ||
-      (ft && ft.el && all.find(r => r.el && ft.el.dom.contains(r.el.dom))) || null;
+      (ft && ft.el && all.find(r => (r.el && ft.el.dom.contains(r.el.dom)) || ft.id === (noteOfRadio(r) || {}).id)) || null;
+  }
+  // The note that holds a Team Conference radio: its HCSclinicalformtab (Jake's log 12/17: the tab
+  // picked first, HCSclinicalformtab-1470, had no form panel, while the radio sat in form panel
+  // 2701 in another tab). Falls back to the nearest container with the category list.
+  function noteOfRadio(r) {
+    const pid = panelIdOf(r);
+    const pel = pid && document.getElementById(pid);
+    const pc = (pid && Ext.getCmp(pid)) || null;
+    const t = (pel && tabOfPanel(pel)) || (pc && pc.up && pc.up('HCSclinicalformtab')) ||
+      (r.up && r.up('HCSclinicalformtab')) || null;
+    if (t && alive(t)) return t;
+    for (let c = pc || r; c; c = c.ownerCt) if (c.down && c.down('viewselection')) return c;
+    return pc || null;
+  }
+  // When the note found doesn't hold the shown radio, the radio's note is the one to use.
+  function settleOnRadioNote(ft) {
+    if (radioIn(ft)) return ft;
+    const shown = teamRadios().filter(shownCmp);
+    const r = shown.length === 1 ? shown[0] : shown.find(x => ft && ft.el && x.el && ft.el.dom.contains(x.el.dom));
+    const n = r && noteOfRadio(r);
+    if (n && n !== ft) console.info('[WWP teamconf] using the note that holds the radio', { was: ft && ft.id, now: n.id, panel: panelIdOf(r) });
+    return n || ft;
   }
   function findRadio(ft, disc, code) {
     const g = radioIn(ft);
@@ -462,9 +484,9 @@
     return hasTargetCat(ft, disc);
   }
 
-  document.addEventListener('wwp:tc4:ping', () => send('wwp:tc4:pong', { ok: true }));
+  document.addEventListener('wwp:tc5:ping', () => send('wwp:tc5:pong', { ok: true }));
 
-  document.addEventListener('wwp:tc4:open', async e => {
+  document.addEventListener('wwp:tc5:open', async e => {
     const p = read(e);
     try {
       if (!(window.Ext && window.HCS && HCS.viewport && HCS.view && HCS.view.Utils && TC())) throw new Error('WellSky is still loading. Wait for the main screen and try again.');
@@ -491,13 +513,15 @@
       if (notes.onUpdateClick && item) notes.onUpdateClick(item, 'U');
       else if (item) item.fireEvent('click', item);
       else throw new Error("Couldn't find Update > Update on the Notes toolbar.");
-      const ft = await waitOpenedNote(before, p);
+      let ft = await waitOpenedNote(before, p);
       if (!ft) throw new Error("The eval didn't open. If WellSky asked something, answer it and try again.");
       status('Loading the eval…');
       await settle(ft, 6000);
       await ensureFullForm(ft);
 
       let intro = '';
+      await waitFor(() => teamRadios().some(shownCmp), 5000, 300);
+      ft = settleOnRadioNote(ft);
       const radio = await waitFor(() => findRadio(ft, p.disc, p.teamCode), 5000, 300);
       if (!radio) console.info('[WWP teamconf] radio not found', { tab: ft.id, panel: (formPanelOf(ft) || {}).id,
         radios: teamRadios().map(r => ({ id: r.id, name: r.name, shown: shownCmp(r), panel: panelIdOf(r) })) });
@@ -523,10 +547,10 @@
 
       const r = walkthrough(ft, p.disc, intro, p.sources, p);
       status('');
-      send('wwp:tc4:opened', { ok: true, issues: r.issues.length, selected: !!radio,
+      send('wwp:tc5:opened', { ok: true, issues: r.issues.length, selected: !!radio,
         message: `${r.issues.length ? `${r.issues.length} section${r.issues.length > 1 ? 's' : ''} to check` : 'Everything matches'}. Review, then Save the eval yourself.` });
     } catch (err) {
-      send('wwp:tc4:opened', { ok: false, error: err.message });
+      send('wwp:tc5:opened', { ok: false, error: err.message });
     }
   });
 })();
