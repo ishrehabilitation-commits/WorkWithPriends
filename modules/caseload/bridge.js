@@ -8,10 +8,10 @@
  *         (HXHFORM REQFLG C), picking your discipline when asked
  * Nothing is saved here; the therapist writes and saves the note. When a step
  * can't be found it stops and says what to click.
- * Events are "wwp:cl11:*" (bump the number whenever this file changes): a page that was open before an update can still hold an
- * older bridge listening on "wwp:cl:*" … "wwp:cl10:*", and both answering opened two notes.
- *   wwp:cl11:open {lv6, account, mrn, mode, disc, formCode, tag, copySeq, noteDate}
- *     -> wwp:cl11:status {msg, err} …, wwp:cl11:opened {ok, error, message}
+ * Events are "wwp:cl12:*" (bump the number whenever this file changes): a page that was open before an update can still hold an
+ * older bridge listening on "wwp:cl:*" … "wwp:cl11:*", and both answering opened two notes.
+ *   wwp:cl12:open {lv6, account, mrn, mode, disc, formCode, tag, copySeq, noteDate}
+ *     -> wwp:cl12:status {msg, err} …, wwp:cl12:opened {ok, error, message}
  *     noteDate (YYYYMMDD, optional): the date for the new note (a missed day). Add sets it
  *     in Add Note Template; Copy sets it in a picker if WellSky shows one with a date.
  *   mode 'fill' {answers, sourceBy, sourceDate}: WellSky only copies your own notes, so the
@@ -19,15 +19,18 @@
  *     new note (Add Note Template, noteDate) and fills the fields with the same answer codes.
  *     Every filled field is highlighted, and a review bar steps through them and can undo
  *     them all. Nothing is saved: the therapist reviews, edits and signs.
- *   wwp:cl11:dock {px}: shrink WellSky's screen so the dashboard (px wide, on the right)
+ *   wwp:cl12:dock {px}: shrink WellSky's screen so the dashboard (px wide, on the right)
  *     sits beside it instead of over it. px 0 gives WellSky the whole window back.
+ *   teamConf {disc, sources, message} (optional): this week's Weekly Team Conference isn't done.
+ *     Once the new daily note has Missed Entire Session = No and shows the Note Type boxes, a bar
+ *     offers to tick Team Conference and walks through its sections (modules/teamconf/bridge.js).
  * Same chart-opening steps as modules/gg/navigator.js, but it doesn't wait for
  * notes to exist (a new patient has none).
  */
 (() => {
   // Loaded once per page; the dashboard may inject it again after an update.
-  if (window.__wwpCaseloadBridge11) return;
-  window.__wwpCaseloadBridge11 = true;
+  if (window.__wwpCaseloadBridge12) return;
+  window.__wwpCaseloadBridge12 = true;
   const send = (type, detail) => document.dispatchEvent(new CustomEvent(type, { detail: JSON.stringify(detail) }));
   const read = e => { try { return JSON.parse(e.detail); } catch (err) { return {}; } };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -40,7 +43,7 @@
     return null;
   }
   const mmdd = n => { n = Number(n); return n ? `${Math.floor(n / 100) % 100}/${n % 100}` : ''; };
-  const status = (msg, err) => send('wwp:cl11:status', { msg, err: !!err });
+  const status = (msg, err) => send('wwp:cl12:status', { msg, err: !!err });
 
   const load = (model, params) => new Promise((resolve, reject) => HCS.load(model, {
     params,
@@ -285,7 +288,7 @@
     return true;
   }
   window.addEventListener('resize', () => { if (dockPx) setTimeout(applyDock, 150); });
-  document.addEventListener('wwp:cl11:dock', e => {
+  document.addEventListener('wwp:cl12:dock', e => {
     const was = dockPx;
     dockPx = Math.max(0, Number(read(e).px) || 0);
     if (dockPx || was) { try { applyDock(); } catch (err) { /* WellSky not ready */ } }
@@ -609,10 +612,73 @@
     return { ok: true, message: `New note${p.noteDate ? ' for ' + mmdd(p.noteDate) : ''}: filled ${filled.length} field(s) from ${label}${missing ? `, ${missing} didn't match` : ''}. Review them (orange) before you sign; nothing is saved.` };
   }
 
-  document.addEventListener('wwp:cl11:ping', () => send('wwp:cl11:pong', { ok: true }));
+  // ---------- Weekly Team Conference on a new daily note (Jake, 12/18) ----------
+  // The Note Type boxes (PT/OT Session Information) only show once "Missed Entire Session?" is
+  // answered No. Then a bar offers to tick Team Conference, which adds the Weekly Team Conference
+  // category, and the Team Conf walkthrough compares it with the last values. Nothing is saved.
+  const TC_BAR_CSS = `.wwp-tcask{position:fixed;z-index:2147482995;left:50%;top:8px;transform:translateX(-50%);max-width:680px;
+    padding:9px 12px;border-radius:7px;background:#202124;color:#fff;font:13px/1.45 "Segoe UI",Arial,sans-serif;box-shadow:0 6px 18px rgba(0,0,0,.35)}
+    .wwp-tcask b{color:#fdd663}.wwp-tcask .r{display:flex;gap:6px;justify-content:flex-end;margin-top:7px}
+    .wwp-tcask button{border:0;border-radius:4px;padding:3px 10px;background:#3c4043;color:#fff;cursor:pointer;font-size:12px}
+    .wwp-tcask button.p{background:#fdd663;color:#202124;font-weight:600}`;
+  function teamConfBox(ft) {
+    return formFields(ft).find(f => isBox(f) && !/radio/i.test(f.xtype || '') && /team conference/i.test(labelsOf(f).r) &&
+      !/weekly team conference note/i.test(labelsOf(f).cat)) || null;
+  }
+  const missedNo = ft => formFields(ft).some(f => isBox(f) && /missed entire session/i.test(labelsOf(f).q) &&
+    labelsOf(f).r === 'no' && f.getValue());
+  async function watchTeamConf(before, tc) {
+    const UI = window.__wwpTeamConfUI;
+    if (!UI || !tc || !tc.disc) return;
+    const ft = await waitNewFormTab(before);
+    if (!ft) return;
+    const end = Date.now() + 30 * 60000;
+    let asked = false;
+    while (Date.now() < end && alive(ft)) {
+      await sleep(700);
+      if (!missedNo(ft)) continue;
+      const box = teamConfBox(ft);
+      if (!box || !box.rendered) continue;
+      if (box.getValue()) { await run(ft, tc, 'Team Conference is ticked.'); return; }
+      if (asked) continue;
+      asked = true;
+      const yes = await ask(ft, tc);
+      if (!yes || !alive(ft)) return;
+      box.setValue(true);
+      await run(ft, tc, '<b>Ticked Team Conference.</b>');
+      return;
+    }
+  }
+  function ask(ft, tc) {
+    if (!document.getElementById('wwp-tcask-css')) { const st = document.createElement('style'); st.id = 'wwp-tcask-css'; st.textContent = TC_BAR_CSS; document.head.appendChild(st); }
+    document.querySelectorAll('.wwp-tcask').forEach(x => x.remove());
+    const bar = document.createElement('div');
+    bar.className = 'wwp-tcask';
+    const esc = x => String(x == null ? '' : x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    bar.innerHTML = `<div><b>This week's ${esc(tc.disc)} Weekly Team Conference isn't done yet.</b> Add it to this note? ${esc(tc.message || '')}</div>
+      <div class="r"><button data-a="no">Not now</button><button class="p" data-a="yes">Add Team Conference</button></div>`;
+    document.body.appendChild(bar);
+    return new Promise(resolve => {
+      const done = v => { bar.remove(); resolve(v); };
+      bar.addEventListener('click', e => { const a = e.target.closest('[data-a]')?.dataset.a; if (a) done(a === 'yes'); });
+      ft.on('destroy', () => done(false));
+    });
+  }
+  async function run(ft, tc, intro) {
+    const UI = window.__wwpTeamConfUI;
+    await sleep(500);
+    let shown = false;
+    for (let i = 0; i < 4 && !shown; i++) { shown = await UI.openTargetCat(ft, tc.disc); if (!shown) await sleep(800); }
+    const msg = `${intro} ${tc.message || ''}${shown ? '' : ` Click <b>${tc.disc} Weekly Team Conference Note</b> on the left, then press Check again.`}`;
+    UI.walkthrough(ft, tc.disc, msg, tc.sources || [], null);
+  }
 
-  document.addEventListener('wwp:cl11:open', async e => {
-    const { lv6, account, mode, disc, formCode, tag, copySeq, noteDate, sourceBy, sourceDate, answers } = read(e);
+  document.addEventListener('wwp:cl12:ping', () => send('wwp:cl12:pong', { ok: true }));
+
+  document.addEventListener('wwp:cl12:open', async e => {
+    const { lv6, account, mode, disc, formCode, tag, copySeq, noteDate, sourceBy, sourceDate, answers, teamConf } = read(e);
+    const tcBefore = new Set(formTabs());
+    if (teamConf && tag !== 'ADM' && (mode === 'add' || mode === 'copy' || mode === 'fill')) watchTeamConf(tcBefore, teamConf).catch(err => console.info('[WWP caseload] team conf', err.message));
     let { mrn } = read(e);
     try {
       if (!(window.Ext && window.HCS && HCS.viewport && HCS.view && HCS.view.Utils)) throw new Error('WellSky is still loading. Wait for the main screen and try again.');
@@ -621,16 +687,16 @@
       const notes = await openNotes(lv6, account, mrn);
       if (mode === 'fill') {
         await sleep(300);
-        send('wwp:cl11:opened', await fillFromNote(notes, { answers, sourceBy, sourceDate, noteDate, disc, formCode, tag }));
+        send('wwp:cl12:opened', await fillFromNote(notes, { answers, sourceBy, sourceDate, noteDate, disc, formCode, tag }));
         return;
       }
-      if (mode !== 'add' && mode !== 'copy') { send('wwp:cl11:opened', { ok: true, message: 'Notes are open.' }); return; }
+      if (mode !== 'add' && mode !== 'copy') { send('wwp:cl12:opened', { ok: true, message: 'Notes are open.' }); return; }
       await sleep(300);
       const grid = notes.down('#notesGrid');
       if (mode === 'copy') {
         const st = grid.getStore();
         const rec = st.findBy(r => String(r.get('NOTESEQ')) === String(copySeq));
-        if (rec < 0) { send('wwp:cl11:opened', { ok: true, message: "Notes are open, but that note isn't in the list. Select it and click Copy." }); return; }
+        if (rec < 0) { send('wwp:cl12:opened', { ok: true, message: "Notes are open, but that note isn't in the list. Select it and click Copy." }); return; }
         const r = st.getAt(rec);
         grid.getSelectionModel().select(r);
         grid.getView().focusRow && grid.getView().focusRow(r);
@@ -639,26 +705,26 @@
       if (mode === 'add') {
         status('Opening Add Note Template…');
         const win = await openTemplateDialog(notes);
-        if (!win) { send('wwp:cl11:opened', { ok: true, message: "Notes are open. Use Add > Add Note Template; I couldn't find it." }); return; }
+        if (!win) { send('wwp:cl12:opened', { ok: true, message: "Notes are open. Use Add > Add Note Template; I couldn't find it." }); return; }
         const r = await fillTemplate(win, disc, formCode, tag, noteDate);
         const message = r.dateMissed ? `Set the Date to ${mmdd(noteDate)} in Add Note Template, then Open.`
           : r.opened ? `The note${noteDate ? ' for ' + mmdd(noteDate) : ''} is opening.`
           : !r.form ? 'Pick the form in Add Note Template, then Open.'
           : `Check ${[...(r.disc ? [] : ['Discipline']), ...(r.missing || [])].join(', ') || 'the fields'} in Add Note Template, then Open.`;
-        send('wwp:cl11:opened', { ok: true, message });
+        send('wwp:cl12:opened', { ok: true, message });
         return;
       }
       const ctl = await waitFor(() => { const c = findCopy(notes); return c && !c.isDisabled() ? c : null; }, 4000);
-      if (!ctl) { send('wwp:cl11:opened', { ok: true, message: "Notes are open with the note selected. Click Copy; I couldn't find the button." }); return; }
+      if (!ctl) { send('wwp:cl12:opened', { ok: true, message: "Notes are open with the note selected. Click Copy; I couldn't find the button." }); return; }
       status('Copying the last note…');
       const before = new Set(visibleWindows().map(w => w.id));
       press(ctl, notes, 'C');
       const r = await handlePickers(before, disc, null, noteDate).catch(() => ({}));
       const dateNote = noteDate && !r.date ? ` Change its date to ${mmdd(noteDate)} before you save.` : '';
       const message = (r.pressed || !r.window ? 'The copied note is opening.' : `Pick ${r.disc ? 'OK' : 'your discipline'} to finish.`) + dateNote;
-      send('wwp:cl11:opened', { ok: true, message });
+      send('wwp:cl12:opened', { ok: true, message });
     } catch (err) {
-      send('wwp:cl11:opened', { ok: false, error: err.message });
+      send('wwp:cl12:opened', { ok: false, error: err.message });
     }
   });
 })();
