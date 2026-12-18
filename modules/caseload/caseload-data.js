@@ -121,7 +121,11 @@
           form: forms.get(String(n.NOTESEQ)) || String(n.TAGDESC || ''), formSeq: Number(n.TMPSEQNUM) || 0,
           status: String(n.STATUSDESC || ''),
           // The Notes screen's Description column ("Team Conference Note"); the field name isn't confirmed.
-          desc: String(n.NOTEDESC ?? n.NOTEDSC ?? n.DESCRIPTION ?? n.NOTEDESCR ?? '').trim(),
+          desc: String(n.FORMSECDESC ?? n.NOTEDESC ?? n.NOTEDSC ?? n.DESCRIPTION ?? '').trim(),
+          // FORMSECDESC is the Notes "Description" column: "Daily Session Team Conference" on a daily
+          // note with the Weekly Team Conference, "Team Conference Note" on an eval with it (Jake, 12/18).
+          teamConf: /team conference/i.test(String(n.FORMSECDESC ?? n.NOTEDESC ?? '')),
+          code: String(n.TMPASMSVC || '').trim(),
         };
       })
       .filter(n => n.list && n.date)
@@ -258,6 +262,7 @@
       })(),
       missing: [],
       workDay: isWorkDay(today),
+      teamConf: teamConfWeek(notes, list, today, x.evalDate),
     };
 
     // Work days from the eval (or the lookback start) to yesterday with no note at all.
@@ -292,6 +297,23 @@
     return status;
   }
 
+  /* ---------- Weekly Team Conference (Jake, 12/18) ---------- */
+  // Each discipline (PT list: PT + PTA; OT list: OT + COTA) needs one Weekly Team Conference a
+  // week, Monday to Sunday. The week of the eval needs none. Any therapist on the list can write it.
+  const weekStart = n => { const d = toDate(n); return addDays(Number(n), -((d.getDay() + 6) % 7)); };
+  // -> { due, done: note | null, evalWeek, weekStart, last: newest Team Conference note before this week | null, eval: newest eval | null }
+  function teamConfWeek(notes, list, today, evalDate) {
+    const mine = (notes || []).filter(n => n.list === list);
+    const from = weekStart(today);
+    const evalNote = mine.filter(n => n.tag === 'ADM').sort((a, b) => b.date - a.date)[0] || null;
+    const evalDay = Math.max(Number(evalDate) || 0, evalNote ? evalNote.date : 0);
+    const evalWeek = evalDay >= from && evalDay <= today;
+    const done = mine.find(n => n.teamConf && n.tag !== 'ADM' && n.date >= from && n.date <= today) || null;
+    const last = mine.filter(n => n.teamConf && n.date < from || (n.teamConf && n.tag === 'ADM'))
+      .sort((a, b) => b.date - a.date || (b.time || 0) - (a.time || 0))[0] || null;
+    return { due: !evalWeek && !done, done, evalWeek, weekStart: from, last, eval: evalNote };
+  }
+
   // The rows for one list, filtered by patient type.
   // notesByAcct: Map(acct -> parseNotes result); a patient missing from it hasn't loaded yet.
   // opts.chargesByAcct: Map(acct -> parseCharges result); missing = unknown, nothing skipped.
@@ -311,7 +333,7 @@
     LISTS, LIST_LABEL, USER_DISCIPLINES, FORMS, SUPERVISION,
     disciplineFromText, listFor, writer, ymd, addDays, daysBetween, mmdd, easter, holidays, holidayName, isWorkDay,
     buildNotesBody, parseNotes, buildFormReadBody, parseFormAnswers, buildChargesBody, parseCharges, chargedDates, copySource,
-    needsEval, onList, typeMatch, patientStatus, buildList, missingText,
+    needsEval, onList, typeMatch, patientStatus, buildList, missingText, weekStart, teamConfWeek,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WWPCaseload = api;

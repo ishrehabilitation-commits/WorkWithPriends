@@ -131,9 +131,12 @@
           + `<span class="cl-acts"><button type="button" class="cl-ico" data-add="${acct}" title="Open a new ${esc(f.evalName)}">+ Eval</button></span>`;
       }
       if (!i.loaded) return '<span class="cl-muted">Loading…</span>';
+      const tcw = i.teamConf && state.list !== 'ST' ? i.teamConf : null;
+      const tc = !tcw ? '' : tcw.done ? ` <span class="cl-tc ok" title="${esc(`Weekly Team Conference done ${CL.mmdd(tcw.done.date)} by ${whoName(tcw.done)}`)}">TC ✓</span>`
+        : tcw.evalWeek ? '' : ` <span class="cl-tc due" title="No ${esc(state.list)} Weekly Team Conference yet this week (since Monday ${esc(CL.mmdd(tcw.weekStart))}). The next daily note will offer to add it.">TC due</span>`;
       // Who wrote it and the form are in the tooltip, to keep rows one line.
       if (i.written) return `<span class="cl-tag ok" title="${esc([...i.writtenBy, ...i.todayForms].join(' · '))}">✓ Written</span>`
-        + (i.writers.length ? ` <span class="cl-by">${esc(i.writers.join(', '))}</span>` : '');
+        + (i.writers.length ? ` <span class="cl-by">${esc(i.writers.join(', '))}</span>` : '') + tc;
       const tag = i.workDay ? '<span class="cl-tag todo">Not yet</span>' : `<span class="cl-muted">${esc(CL.holidayName(today()) || 'Weekend')}</span>`;
       // ⧉ copies your own last note. When someone else's is newer (WellSky won't copy it), ⧉ shows
       // its date with a dashed border and offers a new note filled from it, or your own.
@@ -143,7 +146,7 @@
         ? `${whoName(other)}'s ${CL.mmdd(other.date)} note is the newest. Choose: a new note filled from it (you review), ${i.lastDaily ? `copy your ${CL.mmdd(i.lastDaily.date)} note, ` : ''}or a blank note.`
         : src ? `Copy your ${CL.mmdd(src.date)} note into a new note for today.` : '';
       const copy = src ? `<button type="button" class="cl-ico${other ? ' older' : ''}" data-copy="${acct}" title="${esc(tip)}">⧉ ${esc(CL.mmdd(src.date))}</button>` : '';
-      return `${tag}<span class="cl-acts">${copy}<button type="button" class="cl-ico" data-add="${acct}" title="Open a new ${esc(f.dailyName)}">+ New</button></span>`;
+      return `${tag}${tc}<span class="cl-acts">${copy}<button type="button" class="cl-ico" data-add="${acct}" title="Open a new ${esc(f.dailyName)}">+ New</button></span>`;
     }
 
     function visitCell(i) {
@@ -313,16 +316,16 @@
 
     // ---------- open chart / add note (bridge.js in the page) ----------
     let opening = false;
-    document.addEventListener('wwp:cl11:status', e => {
+    document.addEventListener('wwp:cl12:status', e => {
       try { const { msg, err } = JSON.parse(e.detail); if (opening && msg) { setStatus(msg, err); ctx.toast(msg, err); } } catch { /* not ours */ }
     });
     // Is bridge.js answering in the page? A WellSky page that was open before an update
     // doesn't have it, so ask the background to add it.
     const ping = (ms = 500) => new Promise(resolve => {
-      const on = () => { clearTimeout(t); document.removeEventListener('wwp:cl11:pong', on); resolve(true); };
-      const t = setTimeout(() => { document.removeEventListener('wwp:cl11:pong', on); resolve(false); }, ms);
-      document.addEventListener('wwp:cl11:pong', on);
-      document.dispatchEvent(new CustomEvent('wwp:cl11:ping'));
+      const on = () => { clearTimeout(t); document.removeEventListener('wwp:cl12:pong', on); resolve(true); };
+      const t = setTimeout(() => { document.removeEventListener('wwp:cl12:pong', on); resolve(false); }, ms);
+      document.addEventListener('wwp:cl12:pong', on);
+      document.dispatchEvent(new CustomEvent('wwp:cl12:ping'));
     });
     async function ensureBridge() {
       if (await ping()) return true;
@@ -336,7 +339,7 @@
     const MIN_WELLSKY = 760;
     let docked = false;
     const panelWidth = () => Math.ceil(view.closest('.panel')?.getBoundingClientRect().width || 780);
-    const dock = px => document.dispatchEvent(new CustomEvent('wwp:cl11:dock', { detail: JSON.stringify({ px }) }));
+    const dock = px => document.dispatchEvent(new CustomEvent('wwp:cl12:dock', { detail: JSON.stringify({ px }) }));
     function makeRoom() {
       if (prefs.beside !== false && window.innerWidth - panelWidth() >= MIN_WELLSKY) {
         dock(panelWidth()); docked = true; return;
@@ -421,6 +424,38 @@
     }
     const closeMenu = () => view.querySelectorAll('.cl-menu').forEach(m => m.remove());
 
+    // The values a Weekly Team Conference should match: the newest Team Conference note before this
+    // week (daily note or eval), else the eval's own GG answers. Read like Notes does (HXHFORM R).
+    // -> { disc, sources, message }
+    async function teamConfSources(i, acct) {
+      const TC = window.WWPTeamConf;
+      const disc = state.list;
+      const w = i.teamConf;
+      const { token } = await getSession();
+      const userId = await getUserId();
+      const read = async n => {
+        const formCode = n.code || (n.tag === 'ADM' ? CL.FORMS[disc].eval : CL.FORMS[disc].daily);
+        const res = await json('/Interactant/get/HXHFORM', CL.buildFormReadBody({ userId, token, facility: state.facility, account: acct, formCode, note: n }));
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return TC.parseForm(res.text).questions;
+      };
+      // Team Conference answers count as the eval's own (teamconf-data matches them by question).
+      const asSource = qs => qs.map(q => TC.roleOf(q, disc) === 'target' ? { ...q, cat: 'Activities of Daily Living' } : q)
+        .filter(q => TC.roleOf(q, disc) === 'source' && q.value);
+      let sources = [], from = '';
+      if (w.last) {
+        try { sources = asSource(await read(w.last)); from = `${whoName(w.last)}'s ${CL.mmdd(w.last.date)} Team Conference`; } catch (e) { /* try the eval */ }
+      }
+      if (!sources.length && w.eval) {
+        try { sources = asSource(await read(w.eval)); from = `the ${CL.mmdd(w.eval.date)} eval`; } catch (e) { /* none */ }
+      }
+      const ev = w.eval || (i.row[disc]?.evalDate ? { date: Number(i.row[disc].evalDate), by: i.row[disc].evalBy || '' } : null);
+      const message = sources.length ? `Values to match come from ${from}.`
+        : ev ? `No GG values to match: they should be completed by ${whoName(ev) || 'the evaluating therapist'} on the Evaluation from ${CL.mmdd(ev.date)}. You can still fill it in.`
+        : 'No earlier GG values to match. Fill it in from today\'s session.';
+      return { disc, sources, message, weekStart: w.weekStart };
+    }
+
     // mode: 'open' (Notes only), 'add' (new note or eval), 'copy' (copy a daily note)
     // opt: { noteDate, copySeq } for a missed day; otherwise the note is for today.
     async function openChart(acct, mode, opt = {}) {
@@ -450,9 +485,9 @@
       }
       setStatus(`${i.name}: opening${opt.noteDate ? ` a note for ${CL.mmdd(opt.noteDate)}` : ''}…`);
       const done = new Promise(resolve => {
-        const t = setTimeout(() => { document.removeEventListener('wwp:cl11:opened', on); resolve({ ok: false, error: 'WellSky took too long to open the chart. Try again.' }); }, mode === 'fill' ? 120000 : 60000);
-        const on = e => { clearTimeout(t); document.removeEventListener('wwp:cl11:opened', on); try { resolve(JSON.parse(e.detail)); } catch { resolve({ ok: false, error: 'No answer from WellSky.' }); } };
-        document.addEventListener('wwp:cl11:opened', on);
+        const t = setTimeout(() => { document.removeEventListener('wwp:cl12:opened', on); resolve({ ok: false, error: 'WellSky took too long to open the chart. Try again.' }); }, mode === 'fill' ? 120000 : 60000);
+        const on = e => { clearTimeout(t); document.removeEventListener('wwp:cl12:opened', on); try { resolve(JSON.parse(e.detail)); } catch { resolve({ ok: false, error: 'No answer from WellSky.' }); } };
+        document.addEventListener('wwp:cl12:opened', on);
       });
       // Another therapist's note: read its answers here (HXHFORM R, as Notes does to show it).
       let answers = null;
@@ -472,14 +507,22 @@
         }
         if (!answers.length) { opening = false; setStatus("That note has no answers to copy.", true); return; }
       }
+      // Weekly Team Conference not done this week: the new daily note will offer it, with the
+      // values from the last Team Conference note (or the eval) to compare with.
+      let teamConf = null;
+      const isEvalNote = i.needsEval && !opt.noteDate;
+      if (!isEvalNote && state.list !== 'ST' && i.teamConf && i.teamConf.due && window.WWPTeamConf) {
+        teamConf = await teamConfSources(i, acct).catch(err => { console.info('[WWP caseload] team conf sources', err.message); return null; });
+      }
       makeRoom();
       const f = CL.FORMS[state.list];
       // A missed day is always a daily note, even for a patient whose eval is due.
       const isEval = i.needsEval && !opt.noteDate;
-      document.dispatchEvent(new CustomEvent('wwp:cl11:open', { detail: JSON.stringify({
+      document.dispatchEvent(new CustomEvent('wwp:cl12:open', { detail: JSON.stringify({
         lv6: state.facility, account: acct, mrn: i.row.mrn || '', mode, disc: prefs.disc,
         formCode: isEval ? f.eval : f.daily, tag: isEval ? 'ADM' : 'DLY',
         copySeq: mode === 'copy' ? (opt.copySeq ?? i.lastDaily?.seq) : null, noteDate: opt.noteDate || null,
+        ...(teamConf ? { teamConf } : {}),
         ...(mode === 'fill' && opt.source ? { answers, sourceBy: whoName(opt.source), sourceDate: opt.source.date } : {}),
       }) }));
       done.then(res => {

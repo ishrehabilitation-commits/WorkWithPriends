@@ -312,7 +312,7 @@
   function walkthrough(ft0, disc, intro, saved, p) {
     let ft = ft0;
     // The note's tab can be rebuilt; find it again when it is.
-    const live = () => { if (!alive(ft)) { const t = settleOnRadioNote(noteTabs(p)[0] || ft); if (t) ft = t; } return ft; };
+    const live = () => { if (!alive(ft) && p) { const t = settleOnRadioNote(noteTabs(p)[0] || ft); if (t) ft = t; } return ft; };
     ensureCss();
     document.querySelectorAll('.wwp-tc-bar').forEach(x => x.remove());
     const bar = document.createElement('div');
@@ -485,6 +485,9 @@
     await settle(ft, 4000);
     return hasTargetCat(ft, disc);
   }
+
+  // For the Caseload bridge: the same walkthrough on a daily note's Weekly Team Conference.
+  window.__wwpTeamConfUI = { walkthrough, openTargetCat, hasTargetCat };
 
   document.addEventListener('wwp:tc6:ping', () => send('wwp:tc6:pong', { ok: true }));
 
