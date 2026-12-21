@@ -116,7 +116,15 @@ picker in the header applies to every tab.
   WellSky's screen shrinks to the room beside it while a chart opens; on a
   window too narrow for both, the panel hides as before. If a step isn't
   found, it stops and says what to click. **Copy missed notes** copies room,
-  patient and missed days. Tests: `node --test modules/caseload/test/*.test.js`.
+  patient and missed days. **Weekly Team Conference:** each discipline (PT with
+  PTA, OT with COTA) needs one a week, Monday to Sunday, except the week of the
+  eval. The Notes Description (FORMSECDESC "Daily Session Team Conference")
+  shows it's done; rows show **TC ✓** or **TC due**. When it's due, a new, copied
+  or filled daily note waits for Missed Entire Session = No, then offers **Add
+  Team Conference**: it ticks the Note Type box, opens the Weekly Team
+  Conference category and walks through it with the values of the last Team
+  Conference note (else the eval). With none, it says who should complete them
+  on which eval. Nothing is saved. Tests: `node --test modules/caseload/test/*.test.js`.
 - **Eval Fill**: fills the PT (E79) or OT (E81) Initial Evaluation LTCH from the patient's
   Admit Packet. With the chart open, press **Read admit packet**: it lists the
   chart's Document Storage, opens every Admit Packet the way Document Storage

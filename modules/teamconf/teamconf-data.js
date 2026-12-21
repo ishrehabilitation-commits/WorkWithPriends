@@ -175,7 +175,7 @@
     const keyOfWant = x => x.code || norm(x.value);
     let compared = 0;
     for (const t of targets) {
-      const byNo = map[t.qNo] ? sources.filter(s => s.qNo === map[t.qNo] && !s.key.startsWith('goal|')) : [];
+      const byNo = sources.filter(s => (s.qNo === map[t.qNo] || s.qNo === t.qNo) && !s.key.startsWith('goal|'));
       const match = byNo.length ? byNo : (t.key ? sources.filter(s => s.key === t.key) : []);
       const gg = isGG(t, disc) || !!map[t.qNo];
       const w = match.length ? want(match) : [];

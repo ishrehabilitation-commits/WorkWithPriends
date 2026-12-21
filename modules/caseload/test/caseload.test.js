@@ -208,3 +208,29 @@ test('the page bridge and the tab use the same event version', () => {
   assert.equal(v('tab.js').length, 1);
   assert.match(read('bridge.js'), new RegExp('__wwpCaseloadBridge' + v('tab.js')[0].match(/\d+/)[0]));
 });
+
+test('weekly Team Conference: Monday to Sunday, not needed the week of the eval', () => {
+  assert.equal(CL.weekStart(20261218), 20261214);   // Friday -> Monday
+  assert.equal(CL.weekStart(20261220), 20261214);   // Sunday -> Monday
+  assert.equal(CL.weekStart(20261214), 20261214);
+  const n = (date, tag, teamConf, list = 'PT') => ({ date, time: 1000, tag, teamConf, list, seq: date });
+  const prior = n(20261209, 'DLY', true);
+  const notes = [n(20261216, 'DLY', false), prior, n(20261201, 'ADM', true)];
+  let w = CL.teamConfWeek(notes, 'PT', 20261218, 20261201);
+  assert.equal(w.due, true);
+  assert.equal(w.last, prior);
+  assert.equal(w.eval.date, 20261201);
+  w = CL.teamConfWeek([...notes, n(20261215, 'DLY', true)], 'PT', 20261218, 20261201);
+  assert.equal(w.due, false);
+  assert.equal(CL.teamConfWeek([n(20261215, 'ADM', false)], 'PT', 20261218, 20261215).evalWeek, true);
+  assert.equal(CL.teamConfWeek([n(20261215, 'DLY', true, 'OT')], 'PT', 20261218, 20261201).due, true);  // OT doesn't count for PT
+});
+
+test('parseNotes reads FORMSECDESC for the Team Conference', () => {
+  const j = { RTRNCD: '', NOTETXT: [{ NOTETXTSEQ: '3', NOTETEXT: 'Form: Occupational Therapy Note - LTCH ' }],
+    NOTEINFO: [{ NOTESEQ: '3', NOTEDATE: '20261215', NOTETIME: '1226', NOTEDISC: 'OT', NOTETAG: 'DLY', ENTERBY: 'TUSER',
+      FORMSECDESC: 'Daily Session Team Conference', TMPSEQNUM: '1', TMPASMSVC: 'L84', MSTKDATE: '0' }] };
+  const [note] = CL.parseNotes(j);
+  assert.equal(note.teamConf, true);
+  assert.equal(note.code, 'L84');
+});
