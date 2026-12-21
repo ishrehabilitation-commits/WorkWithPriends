@@ -154,7 +154,13 @@ picker in the header applies to every tab.
   at the header's facility. For each it flags whether **Team Conference Note** is
   selected at the top, and how many questions in the PT or OT **Weekly Team
   Conference Note** category are blank or don't match the eval's own answers
-  (PT: Current Functional Mobility and ADL; OT: ADL and Functional Mobility).
+  (PT: Current Functional Mobility; OT: ADL, plus Functional Mobility for
+  toilet transfer). Only PT's Current Functional Mobility and OT's ADL are
+  checked themselves. In PT's mobility category every blank admission dropdown
+  (not the discharge goals) gets **88**, wheelchair/scooter use defaults to
+  **No**, and when it's Yes, wheel 50/150 ft get 88 and both "type of wheelchair"
+  questions get **Manual wheelchair or scooter**. The walkthrough opens that
+  category for these, before the Team Conference ones.
   Questions are matched by the known Team Conference numbers (from the LTRAX
   sync), then by label; GG answers compare by their code. The eval's own
   categories are also flagged where they answer the same item differently.

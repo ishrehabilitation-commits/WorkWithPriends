@@ -9,18 +9,18 @@
  *      answers (rules in teamconf-data.js) and steps through each question that
  *      is blank or doesn't match, with a button to use the eval's answer.
  * Nothing is saved: you review and press Save. Only notes you wrote are opened.
- * Events are "wwp:tc6:*" (bump the number whenever this file changes, as the
+ * Events are "wwp:tc7:*" (bump the number whenever this file changes, as the
  * Caseload bridge does: a page open before an update keeps the old bridge).
- *   wwp:tc6:open {lv6, account, mrn, noteSeq, noteDate, noteTime, form, disc, teamCode, sources}
- *     sources: the eval's saved Functional Mobility / ADL answers (teamconf-data.js questions),
+ *   wwp:tc7:open {lv6, account, mrn, noteSeq, noteDate, noteTime, form, disc, teamCode, sources}
+ *     sources: the eval's saved answers (its checked categories and Team Conference; teamconf-data.js questions),
  *     read by the dashboard, since only one category shows on the page at a time.
- *     -> wwp:tc6:status {msg, err} …, wwp:tc6:opened {ok, error, message, issues}
+ *     -> wwp:tc7:status {msg, err} …, wwp:tc7:opened {ok, error, message, issues}
  * The form-finding helpers are the Caseload bridge's (modules/caseload/bridge.js),
  * which found that WellSky's note fields are best found from the page.
  */
 (() => {
-  if (window.__wwpTeamConfBridge6) return;
-  window.__wwpTeamConfBridge6 = true;
+  if (window.__wwpTeamConfBridge7) return;
+  window.__wwpTeamConfBridge7 = true;
   const TC = () => window.WWPTeamConf;
   const send = (type, detail) => document.dispatchEvent(new CustomEvent(type, { detail: JSON.stringify(detail) }));
   const read = e => { try { return JSON.parse(e.detail); } catch (err) { return {}; } };
@@ -34,7 +34,7 @@
     return null;
   }
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const status = (msg, err) => send('wwp:tc6:status', { msg, err: !!err });
+  const status = (msg, err) => send('wwp:tc7:status', { msg, err: !!err });
 
   // ---------- 1. Chart > Notes ----------
   const load = (model, params) => new Promise((resolve, reject) => HCS.load(model, {
@@ -251,7 +251,9 @@
       if (combo) value = clean(combo.getRawValue ? combo.getRawValue() : combo.getValue());
       else if (boxes.length) value = boxes.filter(b => b.getValue()).map(boxLabel).join(', ');
       else value = g.fields.map(f => clean(f.getValue())).filter(Boolean).join(' ');
-      return { ...g, kind: choice ? 'choice' : 'text', value };
+      let choices = boxes.map(boxLabel);
+      if (combo) { try { choices = combo.getStore().getRange().map(r => clean(r.get(combo.displayField))); } catch (e) { choices = []; } }
+      return { ...g, kind: choice ? 'choice' : 'text', dropdown: !!combo, choices, value };
     });
   }
 
@@ -331,7 +333,8 @@
       const qs = onPage.concat((saved || []).filter(q => !have.has(q.id)).map(q => ({ ...q, fields: [] })));
       const r = TC().compare(qs, disc);
       const byId = new Map(onPage.map(q => [q.id, q]));
-      items = r.issues.map(i => ({ ...i, live: byId.get(i.q.id) })).filter(i => i.live);
+      // An issue in a category that isn't open yet (the eval's own fill-ins) opens it when reached.
+      items = r.issues.map(i => ({ ...i, live: byId.get(i.q.id) })).filter(i => i.live || (i.q.role !== 'target' && i.q.cat));
       found = !!r.targetCat;
       return r;
     }
@@ -347,9 +350,28 @@
       }
       at = Math.max(0, Math.min(at, items.length - 1));
       const it = items[at];
+      if (!it.live) {
+        bar.innerHTML = `<div>Opening ${esc(shortCat(it.q.cat))}…</div>`;
+        it.live = await openCat(live(), it.q.cat, it.q.id);
+        if (items[at] !== it) return;
+        if (!it.live) {
+          bar.innerHTML = `<div class="q">${esc(it.q.label)} <span style="font-weight:400;color:#bbb">· ${esc(shortCat(it.q.cat))}</span></div>
+            <div>Couldn't open ${esc(shortCat(it.q.cat))}. Click it on the left, then press Check again.</div>
+            <div class="row"><span>${at + 1} of ${items.length} to check.</span>
+              <button data-a="prev" ${at ? '' : 'disabled'}>Back</button><button data-a="next" ${at < items.length - 1 ? '' : 'disabled'}>Next</button>
+              <button data-a="recheck">Check again</button><button class="p" data-a="done">Done</button></div>`;
+          return;
+        }
+      }
       holder = await showField(ft, it.live.fields[0]);
       if (holder && !it.done) { holder.addCls('wwp-tc-hl'); marked.add(holder); }
-      const why = it.kind === 'blank'
+      const w0 = it.want[0] || {};
+      const why = it.kind === 'default'
+        ? (w0.fixed === 'wheelNo' ? 'Wheelchair/scooter use is blank. It defaults to <b>No</b> unless the patient uses one.'
+          : 'Wheelchair/scooter use is Yes, so this takes <b>Manual wheelchair or scooter</b> unless it\'s motorized.')
+        : it.kind === 'blank' && it.q.role !== 'target'
+        ? 'This dropdown is blank in the eval. Use <b>88</b> (not attempted due to medical condition or safety concerns) if it wasn\'t attempted.'
+        : it.kind === 'blank'
         ? 'This GG item is blank, and the eval has no score for it anywhere. Use <b>88</b> (not attempted due to medical condition or safety concerns) if it wasn\'t attempted.'
         : it.kind === 'shared'
         ? `The eval answers this differently in ${it.want.map(w => esc(shortCat(w.cat))).join(' and ')}. These should match.`
@@ -359,7 +381,7 @@
         <div class="q">${esc(it.live.label || it.q.label)} <span style="font-weight:400;color:#bbb">· ${esc(shortCat(it.live.cat))}</span></div>
         <div>Now: ${shown(it.live.value)}. ${why}</div>
         ${it.done ? `<div style="color:#81c995;font-weight:600;margin-top:4px">✓ Changed to ${esc(it.done.value)} <button data-a="undo">Undo</button></div>`
-          : `<div class="row">${it.want.map((w, k) => `<button class="use" data-a="use" data-k="${k}">Use ${esc(w.code || w.value)}${w.blank88 ? '' : ` (${esc(shortCat(w.cat))})`}</button>`).join('')}</div>`}
+          : `<div class="row">${it.want.map((w, k) => `<button class="use" data-a="use" data-k="${k}">Use ${esc(w.code || w.value)}${w.blank88 || w.fixed ? '' : ` (${esc(shortCat(w.cat))})`}</button>`).join('')}</div>`}
         <div class="row"><span>${at + 1} of ${items.length} to check. Nothing is saved until you press Save.</span>
           <button data-a="prev" ${at ? '' : 'disabled'}>Back</button><button data-a="next" ${at < items.length - 1 ? '' : 'disabled'}>Next</button>
           <button data-a="recheck" title="Compare again after your own edits">Check again</button><button class="p" data-a="done">Done</button></div>`;
@@ -469,6 +491,23 @@
   // getByRole('option', {name: 'PT Weekly Team Conference'})).
   async function openTargetCat(ft, disc) {
     const re = new RegExp(`${disc}\\s+weekly\\s+team\\s+conference`, 'i');
+    if (!(await clickCat(ft, re))) return false;
+    await waitFor(() => hasTargetCat(ft, disc), 8000, 300);
+    await settle(ft, 4000);
+    return hasTargetCat(ft, disc);
+  }
+  // Any category by its title (the eval's own ones, for the fill-ins above the Team Conference).
+  // The list item can be shorter than the title ("PT Weekly Team Conference" for "… Note"), so
+  // match the title's start, up to any " - " part.
+  const catRe = title => new RegExp('^\\s*' + clean(title).split(/\s+-\s+/)[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+'), 'i');
+  async function openCat(ft, title, id) {
+    if (!(await clickCat(ft, catRe(title)))) return null;
+    const find = () => questionsOf(ft).find(q => q.id === id && q.fields.some(f => f.rendered));
+    await waitFor(find, 8000, 300);
+    await settle(ft, 2500);
+    return find() || null;
+  }
+  async function clickCat(ft, re) {
     const sel = ft.down && ft.down('viewselection');
     const rec = sel && sel.getStore().getRange().find(r => Object.values(r.data || {}).some(v => typeof v === 'string' && re.test(v)));
     if (rec) {
@@ -481,17 +520,15 @@
       if (!opt) return false;
       for (const type of ['mousedown', 'mouseup', 'click']) opt.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }));
     }
-    await waitFor(() => hasTargetCat(ft, disc), 8000, 300);
-    await settle(ft, 4000);
-    return hasTargetCat(ft, disc);
+    return true;
   }
 
   // For the Caseload bridge: the same walkthrough on a daily note's Weekly Team Conference.
   window.__wwpTeamConfUI = { walkthrough, openTargetCat, hasTargetCat };
 
-  document.addEventListener('wwp:tc6:ping', () => send('wwp:tc6:pong', { ok: true }));
+  document.addEventListener('wwp:tc7:ping', () => send('wwp:tc7:pong', { ok: true }));
 
-  document.addEventListener('wwp:tc6:open', async e => {
+  document.addEventListener('wwp:tc7:open', async e => {
     const p = read(e);
     try {
       if (!(window.Ext && window.HCS && HCS.viewport && HCS.view && HCS.view.Utils && TC())) throw new Error('WellSky is still loading. Wait for the main screen and try again.');
@@ -552,10 +589,10 @@
 
       const r = walkthrough(ft, p.disc, intro, p.sources, p);
       status('');
-      send('wwp:tc6:opened', { ok: true, issues: r.issues.length, selected: !!radio,
+      send('wwp:tc7:opened', { ok: true, issues: r.issues.length, selected: !!radio,
         message: `${r.issues.length ? `${r.issues.length} section${r.issues.length > 1 ? 's' : ''} to check` : 'Everything matches'}. Review, then Save the eval yourself.` });
     } catch (err) {
-      send('wwp:tc6:opened', { ok: false, error: err.message });
+      send('wwp:tc7:opened', { ok: false, error: err.message });
     }
   });
 })();

@@ -441,7 +441,7 @@
         return TC.parseForm(res.text).questions;
       };
       // Team Conference answers count as the eval's own (teamconf-data matches them by question).
-      const asSource = qs => qs.map(q => TC.roleOf(q, disc) === 'target' ? { ...q, cat: 'Activities of Daily Living' } : q)
+      const asSource = qs => qs.map(q => TC.roleOf(q, disc) === 'target' ? { ...q, cat: TC.ROLES[disc].home } : q)
         .filter(q => TC.roleOf(q, disc) === 'source' && q.value);
       let sources = [], from = '';
       if (w.last) {
