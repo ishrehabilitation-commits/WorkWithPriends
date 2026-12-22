@@ -39,7 +39,8 @@
           <tbody><tr><td colspan="7" class="poc-empty">Press Check PT plans of care to look over everyone on the PT caseload.</td></tr></tbody>
         </table>
         <p class="poc-legend">Every patient with a PT eval needs an open <b>${esc(P.DISCIPLINES.PT.title)}</b> problem on the Plan of Care,
-          with the eval's goals (the STG and LTG under <b>Therapy Goals:</b> in Physical Therapy Diagnosis/Assessment) as its goals.
+          with goals built from the eval: sitting and standing balance (dynamic, else static: STG one step up, LTG two, up to G+), and each GG item
+          below its Discharge Goal (LTG = the discharge goal, STG = one level above admission), with one gait and one wheelchair goal (the farthest).
           Click a row to see each goal and copy them. <b>Fill in WellSky</b> (no PT problem yet) opens Plan of Care and fills WellSky's
           Add Problem window: the problem dated the eval, each STG (target +7 days) and LTG (target +30 days) reviewed with Patient, and the
           PT interventions for PT and PTA. It stops there: check it and press <b>Add</b> yourself.</p>
@@ -90,6 +91,7 @@
         parts.push(`<button type="button" data-copy="${state.rows.indexOf(r)}" title="Copies the STG and LTG, numbered, to paste into WellSky">Copy goals</button>`);
       }
       if (g && g.error) parts.push(`<p class="poc-warn">${esc(g.error)}</p>`);
+      if (g && g.skipped && g.skipped.length) parts.push(`<div class="poc-glabel">No goal for</div><p class="poc-muted">${g.skipped.map(x => `${esc(x.item)} (${esc(x.why)})`).join(', ')}</p>`);
       if (r.status && r.status.overdue.length) {
         parts.push(`<div class="poc-glabel">Open past target</div><ul>${r.status.overdue.map(o =>
           `<li>${esc(o.text)} <span class="poc-warn">(target ${esc(mmdd(o.target))}, ${o.daysOverdue}d)</span></li>`).join('')}</ul>`);
@@ -174,7 +176,7 @@
               if (note) {
                 const fr = await json('/Interactant/get/HXHFORM', CL.buildFormReadBody({ ...base, formCode: P.DISCIPLINES[DISC].evalForm, note }));
                 if (!fr.ok) throw new Error(`HTTP ${fr.status}`);
-                r.evalInfo.goals = P.evalGoals(fr.text);
+                r.evalInfo.goals = P.buildGoals(fr.text, DISC);
               }
             } catch (e) {
               r.evalErr = String(e.message || e).slice(0, 160);
