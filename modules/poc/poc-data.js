@@ -1,8 +1,9 @@
 /* WorkWithPriends – Plan of Care tab data (read only). Pure functions, no chrome.*
  * or WellSky calls, so they run in Node tests too. Ported from Jake's poc_tools.js.
  *
- *  1. The PT eval's goals: E79 question 7824 "Physical Therapy Diagnosis/Assessment:"
- *     holds a "Therapy Goals:" section with STG and LTG lists (evalGoals).
+ *  1. The eval's goals, built from its answers (buildGoals, Jake 12/22): sitting and
+ *     standing balance, and each GG item below its Discharge Goal, with one gait and one
+ *     wheelchair goal. (evalGoals still reads the older "Therapy Goals:" text in Q7824.)
  *  2. The patient's Plan of Care (HOHCPLNL, open items only): is there an open
  *     "Physical Therapy: Mobility Impairments" problem, does it have goals, are any
  *     open past their target date (planStatus).
@@ -112,6 +113,126 @@
     return extractGoals(text);
   }
 
+  /* ---------- goals built from the eval's own answers (Jake, 12/22) ---------- */
+  // GG items: admission question -> its Discharge Goal question. The numbers are the same on
+  // E79 (PT) and E81 (OT). text = what follows "Patient will", from the item's definition.
+  const GG = {
+    roll: { q: 7734, goal: 7766, text: 'roll from lying on back to left and right side, and return to lying on back on the bed' },
+    sitLie: { q: 7735, goal: 7767, text: 'move from sitting on side of bed to lying flat on the bed' },
+    lieSit: { q: 7736, goal: 7768, text: 'move from lying on the back to sitting on the side of the bed with no back support' },
+    sitStand: { q: 7737, goal: 7769, text: 'come to a standing position from sitting in a chair, wheelchair, or on the side of the bed' },
+    chair: { q: 7738, goal: 7770, text: 'transfer to and from a bed to a chair (or wheelchair)' },
+    toiletXfer: { q: 7761, goal: 7785, text: 'get on and off a toilet or commode' },
+    walk10: { q: 7740, goal: 7772, text: 'walk at least 10 feet in a room, corridor, or similar space' },
+    walk50: { q: 7741, goal: 7773, text: 'walk at least 50 feet and make two turns' },
+    walk150: { q: 7742, goal: 7774, text: 'walk at least 150 feet in a corridor or similar space' },
+    wheel50: { q: 7748, goal: 7780, text: 'wheel at least 50 feet and make two turns' },
+    wheel150: { q: 7749, goal: 7781, text: 'wheel at least 150 feet in a corridor or similar space' },
+    eating: { q: 7754, goal: 7762, text: 'use suitable utensils to bring food and/or liquid to the mouth and swallow food and/or liquid once the meal is placed/setup' },
+    oral: { q: 7755, goal: 7763, text: 'use suitable items to clean teeth' },
+    toiletHyg: { q: 7756, goal: 7764, text: 'maintain perineal hygiene, adjust clothes before and after voiding or having a bowel movement' },
+    washUB: { q: 9366, goal: 9367, text: 'wash, rinse, and dry the face, hands, chest, and arms while sitting in a chair or bed' },
+  };
+  // Each discipline's items, in order. A group gives one goal: its first item that has a goal
+  // (the farthest walk, the farthest wheel).
+  const GOAL_ITEMS = {
+    PT: ['roll', 'sitLie', 'lieSit', 'sitStand', 'chair', 'toiletXfer', ['walk150', 'walk50', 'walk10'], ['wheel150', 'wheel50']],
+    OT: ['eating', 'oral', 'toiletHyg', 'washUB'],
+  };
+  const BALANCE_SCALE = ['P-', 'P', 'P+', 'F-', 'F', 'F+', 'G-', 'G', 'G+'];
+  const BALANCE_WORD = { P: 'POOR', F: 'FAIR', G: 'GOOD' };
+  // "F-" -> "FAIR(-)", "G" -> "GOOD"
+  const balanceText = c => BALANCE_WORD[c[0]] + (c[1] ? `(${c[1]})` : '');
+
+  const qNum = q => {
+    if (q.QuestionNumber != null && q.QuestionNumber !== '') return Number(q.QuestionNumber);
+    const m = /EMRQ\d{4}(\d{7})/.exec(asArray(q.Response && q.Response.Code)[0] || '');
+    return m ? Number(m[1]) : null;
+  };
+  const clean = v => String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
+  // The eval's questions: { n, cat, label, options[], picked } (picked = checked option text or '').
+  function evalQuestions(resp) {
+    const out = [];
+    let cat = '';
+    for (const it of noteItems(resp)) {
+      if (it.Type === 'Category') { cat = clean(it.Desc); continue; }
+      if (it.Type !== 'Question' || !it.Response) continue;
+      const R = it.Response, opts = asArray(R.Desc).map(clean), checked = asArray(R.Checked);
+      const k = opts.findIndex((_, i) => checked[i] === true || checked[i] === 'true');
+      out.push({ n: qNum(it), cat, label: clean(it.Desc), options: opts, picked: k >= 0 ? opts[k] : '' });
+    }
+    return out;
+  }
+  // "03. Partial/moderate assistance" -> 3; 07/09/10/88 and blanks -> null (no level to build on).
+  const ggLevel = v => { const m = /^0*(\d{1,2})\s*[.\-)]/.exec(clean(v)); const n = m ? Number(m[1]) : NaN; return n >= 1 && n <= 6 ? n : null; };
+  const ggOption = (q, level) => q.options.find(o => ggLevel(o) === level) || '';
+  const sentence = (what, level) => `Patient will ${what} with ${clean(level).replace(/\.$/, '')}.`;
+
+  // One GG item -> { stg, ltg } texts, or { skip: reason }.
+  //  LTG = the eval's Discharge Goal. STG = one level above admission, only when that is still
+  //  below the goal (otherwise LTG only). Nothing when admission is 88/blank, the goal is blank,
+  //  or admission already meets the goal.
+  function ggGoal(byNum, key) {
+    const it = GG[key], q = byNum.get(it.q), g = byNum.get(it.goal);
+    if (!q) return { skip: 'not on this eval' };
+    const adm = ggLevel(q.picked), goal = g ? ggLevel(g.picked) : null;
+    if (adm == null) return { skip: q.picked ? `admission is ${q.picked.slice(0, 2)}` : 'admission is blank' };
+    if (goal == null) return { skip: 'no discharge goal' };
+    if (adm >= goal) return { skip: 'already at its discharge goal' };
+    const out = { ltg: sentence(it.text, g.picked) };
+    if (adm + 1 < goal) out.stg = sentence(it.text, ggOption(g, adm + 1) || ggOption(q, adm + 1));
+    return out;
+  }
+
+  // Balance: dynamic when set, else static, else nothing; sitting and standing apart.
+  // STG one step up, LTG two steps up, both capped at G+: from G only an LTG (G+), from G+ none.
+  function balanceGoal(qs, which) {
+    const find = kind => qs.find(q => new RegExp(`^${which}\\s*-\\s*${kind}\\s*:?$`, 'i').test(q.label));
+    const code = q => { const m = q && /^\(\s*([PFG][+-]?)\s*\)/i.exec(q.picked); return m ? m[1].toUpperCase() : null; };
+    const dyn = find('dynamic'), stat = find('static');
+    const use = code(dyn) ? ['dynamic', code(dyn)] : code(stat) ? ['static', code(stat)] : null;
+    if (!use) return { skip: 'not scored' };
+    const [kind, c] = use, i = BALANCE_SCALE.indexOf(c), top = BALANCE_SCALE.length - 1;
+    if (i < 0 || i >= top) return { skip: `already ${c}` };
+    const say = lvl => `Patient will demonstrate ${which.toLowerCase()}-${kind} balance of ${balanceText(lvl)} to improve independence with ${which.toLowerCase()} tasks.`;
+    const ltgAt = Math.min(i + 2, top), out = { ltg: say(BALANCE_SCALE[ltgAt]) };
+    if (i + 1 < ltgAt) out.stg = say(BALANCE_SCALE[i + 1]);
+    return out;
+  }
+
+  /**
+   * Goals for the plan, from the eval's answers. disc 'PT' or 'OT'.
+   * -> { found, stg[], ltg[], skipped: [{ item, why }], error }
+   */
+  function buildGoals(resp, disc = 'PT') {
+    const res = { found: false, stg: [], ltg: [], skipped: [], error: null };
+    let qs;
+    try { qs = evalQuestions(resp); } catch (e) { res.error = "Couldn't read the eval: " + e.message; return res; }
+    // Weekly Team Conference questions have their own numbers, but keep to the eval's own categories anyway.
+    qs = qs.filter(q => !/weekly team conference/i.test(q.cat));
+    const byNum = new Map();
+    for (const q of qs) if (q.n != null && !byNum.has(q.n)) byNum.set(q.n, q);
+    const add = (item, r) => {
+      if (r.skip) { res.skipped.push({ item, why: r.skip }); return; }
+      if (r.stg) res.stg.push(r.stg);
+      res.ltg.push(r.ltg);
+    };
+    add('Sitting balance', balanceGoal(qs, 'Sitting'));
+    add('Standing balance', balanceGoal(qs, 'Standing'));
+    for (const entry of GOAL_ITEMS[disc] || []) {
+      const keys = Array.isArray(entry) ? entry : [entry];
+      const tries = keys.map(k => ({ k, r: ggGoal(byNum, k) }));
+      const hit = tries.find(t => !t.r.skip);
+      const name = k => { const q = byNum.get(GG[k].q); return q ? q.label.split(':')[0] : k; };
+      if (hit) add(name(hit.k), hit.r);
+      else add(keys.length > 1 ? (/^walk/.test(keys[0]) ? 'Gait' : 'Wheelchair') : name(keys[0]), { skip: tries.map(t => t.r.skip)[0] });
+    }
+    res.found = res.stg.length + res.ltg.length > 0;
+    if (!res.found) res.error = 'No goals could be built from the eval (nothing scored below its goal).';
+    else if (!res.ltg.length) res.error = 'No LTG could be built.';
+    return res;
+  }
+
   // The newest PT eval (E79) in a patient's Notes list (caseload-data.js parseNotes), or null.
   function latestEval(notes, disc = 'PT') {
     const code = DISCIPLINES[disc].evalForm;
@@ -175,18 +296,14 @@
   /* ---------- the fill (WellSky's own Add Problem window, bridge.js) ---------- */
   const pad = n => String(n).padStart(2, '0');
   const fromDate = d => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`;
-  // STG target: 7 days after the eval. LTG target: the same day a month later (WellSky's
-  // own entries: 12/17 -> 1/17, 12/22 -> 1/22), the month's last day when it has no such day.
-  function stgTarget(ymd) { const d = toDate(String(ymd)); d.setDate(d.getDate() + 7); return fromDate(d); }
-  function ltgTarget(ymd) {
-    const d = toDate(String(ymd)), day = d.getDate();
-    const last = new Date(d.getFullYear(), d.getMonth() + 2, 0).getDate();
-    return fromDate(new Date(d.getFullYear(), d.getMonth() + 1, Math.min(day, last)));
-  }
-  // Can this row be filled? Needs an eval with at least one STG and LTG, and no open PT problem.
+  // STG target: 7 days after the eval. LTG target: exactly 30 days after it (Jake, 12/22).
+  const plusDays = (ymd, n) => { const d = toDate(String(ymd)); d.setDate(d.getDate() + n); return fromDate(d); };
+  const stgTarget = ymd => plusDays(ymd, 7);
+  const ltgTarget = ymd => plusDays(ymd, 30);
+  // Can this row be filled? Needs an eval that gives at least one goal (an LTG), and no open PT problem.
   function canFill(evalInfo, status) {
     const g = evalInfo && evalInfo.goals;
-    return !!(evalInfo && evalInfo.note && evalInfo.note.date && g && g.stg.length && g.ltg.length && status && !status.present);
+    return !!(evalInfo && evalInfo.note && evalInfo.note.date && g && g.found && g.ltg.length && status && !status.present);
   }
   // -> the bridge's wwp:pocN:fill detail (minus the chart ids).
   function fillPlan(evalDate, goals, disc = 'PT') {
@@ -236,6 +353,7 @@
   const needsSomething = s => s !== 'ok';
 
   const api = { DISCIPLINES, QUESTION_NUMBER, fixSparse, noteItems, assessmentText, extractGoals, evalGoals, latestEval,
+    GG, GOAL_ITEMS, BALANCE_SCALE, balanceText, evalQuestions, ggLevel, ggGoal, balanceGoal, buildGoals,
     buildPlanBody, parsePlan, planStatus, compareGoals, goalsText, rowState, needsSomething, same,
     stgTarget, ltgTarget, canFill, fillPlan };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

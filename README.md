@@ -185,15 +185,21 @@ picker in the header applies to every tab.
   and who wrote it, whether the Plan of Care has an open **Physical Therapy:
   Mobility Impairments** problem (HOHCPLNL, open items; matched by that text or
   problem number 39001), and how many of the eval's goals are on it. The goals
-  are the STG and LTG under **Therapy Goals:** in question 7824 (Physical
-  Therapy Diagnosis/Assessment), read with HXHFORM R. Duplicate PT problems and
+  are built from the eval's answers (HXHFORM R): sitting and standing balance
+  (dynamic when scored, else static; STG one step up, LTG two, capped at G+,
+  written like FAIR(-)), and each GG item below its Discharge Goal (LTG = the
+  discharge goal, STG = one level above admission while still below it; items
+  at 88, blank or with no discharge goal get none), with one gait goal and one
+  wheelchair goal from the farthest distance. Each starts "Patient will". OT
+  goals (eating, oral hygiene, toileting hygiene, wash upper body) are built
+  the same way but not offered in the tab yet. Duplicate PT problems and
   goals open past their target date are listed to review. Click a row for each
   goal marked on the plan or not, and **Copy goals**. When there's no PT
   problem yet, **Fill in WellSky** checks the plan again, opens the chart on
   Plan of Care (its tab, or Clinical Documentation > Plan of Care) and fills
   WellSky's own Add Problem window (`bridge.js`): the problem dated the eval,
-  Classification Physical Therapy, each STG (target +7 days) and LTG (target the
-  same day next month) reviewed with Patient, and Therapeutic Exercise,
+  Classification Physical Therapy, each STG (target +7 days) and LTG (target +30
+  days) reviewed with Patient, and Therapeutic Exercise,
   Therapeutic Activity, Neuromuscular Re-education, Gait Training, Manual
   Therapy, Group Therapy and Modalities for Physical Therapist and Physical
   Therapist Assistant. It never presses **Add**: review and press it yourself
