@@ -9,7 +9,8 @@
  *  3. How many of the eval's goals are on the plan (compareGoals).
  *
  * PT only for now (Jake, 12/22: OT gets decided later with the OT). Nothing here writes
- * to WellSky: the plan is entered through WellSky's own Plan of Care window. */
+ * to WellSky: the plan is entered through WellSky's own Plan of Care window, which
+ * bridge.js fills from fillPlan() and leaves for the therapist to press Add. */
 (function (root) {
   'use strict';
 
@@ -17,7 +18,14 @@
   // What WellSky saved when Jake added the PT problem (HAR, 12/21): the free-form text
   // "Physical Therapy: Mobility Impairments", class PT, came back as problem number 39001.
   const DISCIPLINES = {
-    PT: { title: 'Physical Therapy: Mobility Impairments', number: '39001', evalForm: 'E79' },
+    PT: {
+      title: 'Physical Therapy: Mobility Impairments', number: '39001', evalForm: 'E79',
+      // What the fill puts in WellSky's Add Problem window (Jake, 12/22).
+      classification: 'Physical Therapy', reviewedWith: 'Patient',
+      disciplines: ['Physical Therapist', 'Physical Therapist Assistant'],
+      interventions: ['Therapeutic Exercise', 'Therapeutic Activity', 'Neuromuscular Re-education', 'Gait Training',
+        'Manual Therapy', 'Group Therapy', 'Modalities'],
+    },
   };
 
   /* ---------- eval note (HXHFORM R, form E79) ---------- */
@@ -164,6 +172,33 @@
     return out;
   }
 
+  /* ---------- the fill (WellSky's own Add Problem window, bridge.js) ---------- */
+  const pad = n => String(n).padStart(2, '0');
+  const fromDate = d => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`;
+  // STG target: 7 days after the eval. LTG target: the same day a month later (WellSky's
+  // own entries: 12/17 -> 1/17, 12/22 -> 1/22), the month's last day when it has no such day.
+  function stgTarget(ymd) { const d = toDate(String(ymd)); d.setDate(d.getDate() + 7); return fromDate(d); }
+  function ltgTarget(ymd) {
+    const d = toDate(String(ymd)), day = d.getDate();
+    const last = new Date(d.getFullYear(), d.getMonth() + 2, 0).getDate();
+    return fromDate(new Date(d.getFullYear(), d.getMonth() + 1, Math.min(day, last)));
+  }
+  // Can this row be filled? Needs an eval with at least one STG and LTG, and no open PT problem.
+  function canFill(evalInfo, status) {
+    const g = evalInfo && evalInfo.goals;
+    return !!(evalInfo && evalInfo.note && evalInfo.note.date && g && g.stg.length && g.ltg.length && status && !status.present);
+  }
+  // -> the bridge's wwp:pocN:fill detail (minus the chart ids).
+  function fillPlan(evalDate, goals, disc = 'PT') {
+    const D = DISCIPLINES[disc], eff = String(evalDate);
+    return {
+      problem: D.title, classification: D.classification, reviewedWith: D.reviewedWith, effective: eff,
+      stg: goals.stg.map(text => ({ text, target: stgTarget(eff) })),
+      ltg: goals.ltg.map(text => ({ text, target: ltgTarget(eff) })),
+      interventions: D.interventions.slice(), disciplines: D.disciplines.slice(),
+    };
+  }
+
   /* ---------- eval goals vs. plan goals ---------- */
   // Loose match: case, spacing and punctuation ignored, and one may contain the other
   // (WellSky's text can carry a trailing newline or the eval a "1." bullet).
@@ -201,7 +236,8 @@
   const needsSomething = s => s !== 'ok';
 
   const api = { DISCIPLINES, QUESTION_NUMBER, fixSparse, noteItems, assessmentText, extractGoals, evalGoals, latestEval,
-    buildPlanBody, parsePlan, planStatus, compareGoals, goalsText, rowState, needsSomething, same };
+    buildPlanBody, parsePlan, planStatus, compareGoals, goalsText, rowState, needsSomething, same,
+    stgTarget, ltgTarget, canFill, fillPlan };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WWPPoc = api;
 })(typeof self !== 'undefined' ? self : this);

@@ -7,8 +7,10 @@
  *   Goals        how many of the eval's STG/LTG (Therapy Goals in question 7824)
  *                are on that problem, and goals open past their target date
  * Click a row to see the eval's goals, each marked on the plan or not, with a
- * Copy button for pasting into WellSky's Plan of Care window. Nothing is written
- * to WellSky. Rules are in poc-data.js. PT only for now.
+ * Copy button. When there's no PT problem yet, "Fill in WellSky" opens the chart's
+ * Plan of Care and fills WellSky's own Add Problem window from the eval (problem,
+ * goals, interventions; bridge.js), then stops: the therapist reviews and presses
+ * Add. Nothing is saved from here. Rules are in poc-data.js. PT only for now.
  */
 (() => {
   const P = window.WWPPoc;
@@ -33,12 +35,14 @@
       <p class="status" role="status"></p>
       <div class="view">
         <table class="poc-list">
-          <thead><tr><th>Room</th><th>Patient</th><th>PT eval</th><th>Plan of Care</th><th>Goals on plan</th><th>Review</th></tr></thead>
-          <tbody><tr><td colspan="6" class="poc-empty">Press Check PT plans of care to look over everyone on the PT caseload.</td></tr></tbody>
+          <thead><tr><th>Room</th><th>Patient</th><th>PT eval</th><th>Plan of Care</th><th>Goals on plan</th><th>Review</th><th></th></tr></thead>
+          <tbody><tr><td colspan="7" class="poc-empty">Press Check PT plans of care to look over everyone on the PT caseload.</td></tr></tbody>
         </table>
         <p class="poc-legend">Every patient with a PT eval needs an open <b>${esc(P.DISCIPLINES.PT.title)}</b> problem on the Plan of Care,
           with the eval's goals (the STG and LTG under <b>Therapy Goals:</b> in Physical Therapy Diagnosis/Assessment) as its goals.
-          Click a row to see each goal and copy them for WellSky's Plan of Care window. Nothing is written to WellSky from here.</p>
+          Click a row to see each goal and copy them. <b>Fill in WellSky</b> (no PT problem yet) opens Plan of Care and fills WellSky's
+          Add Problem window: the problem dated the eval, each STG (target +7 days) and LTG (target +1 month) reviewed with Patient, and the
+          PT interventions for PT and PTA. It stops there: check it and press <b>Add</b> yourself.</p>
       </div>`;
     const $ = s => view.querySelector(s);
     const statusEl = $('.status');
@@ -98,18 +102,19 @@
       ctx.setCount(state.rows.filter(r => P.needsSomething(r.state) && r.state !== 'noeval' && r.state !== 'unknown').length);
       const tb = $('tbody');
       if (!state.rows.length) {
-        tb.innerHTML = `<tr><td colspan="6" class="poc-empty">${state.busy ? 'Looking…' : state.loaded ? 'Nobody on the PT caseload here.' : 'Press Check PT plans of care to look over everyone on the PT caseload.'}</td></tr>`;
+        tb.innerHTML = `<tr><td colspan="7" class="poc-empty">${state.busy ? 'Looking…' : state.loaded ? 'Nobody on the PT caseload here.' : 'Press Check PT plans of care to look over everyone on the PT caseload.'}</td></tr>`;
         return;
       }
-      if (!rows.length) { tb.innerHTML = '<tr><td colspan="6" class="poc-empty poc-good">✓ Every patient shown has a PT plan of care with the eval\'s goals.</td></tr>'; return; }
+      if (!rows.length) { tb.innerHTML = '<tr><td colspan="7" class="poc-empty poc-good">✓ Every patient shown has a PT plan of care with the eval\'s goals.</td></tr>'; return; }
       tb.innerHTML = rows.map(r => {
         const i = state.rows.indexOf(r), n = r.evalInfo && r.evalInfo.note;
         const ev = n ? `${esc(mmdd(n.date))} <span class="poc-muted">${esc(CL.writer(n))}</span>` : (r.loading ? '<span class="poc-muted">…</span>' : '<span class="poc-muted">None</span>');
         const open = state.open.has(r.acct);
         return `<tr class="poc-row${open ? ' open' : ''}" data-row="${i}">
             <td>${esc(String(r.p.room || '').slice(-4))}</td><td>${esc(r.p.name)}</td><td>${ev}</td>
-            <td>${planCell(r)}</td><td>${goalsCell(r)}</td><td class="poc-review">${reviewCell(r)}</td></tr>`
-          + (open ? `<tr class="poc-detail"><td></td><td colspan="5">${details(r)}</td></tr>` : '');
+            <td>${planCell(r)}</td><td>${goalsCell(r)}</td><td class="poc-review">${reviewCell(r)}</td>
+            <td>${P.canFill(r.evalInfo, r.status) ? `<button type="button" data-fill="${i}" title="Opens Plan of Care and fills WellSky's Add Problem window from the eval. You review and press Add.">Fill in WellSky</button>` : ''}</td></tr>`
+          + (open ? `<tr class="poc-detail"><td></td><td colspan="6">${details(r)}</td></tr>` : '');
       }).join('');
     }
 
@@ -196,6 +201,53 @@
       }
     }
 
+    // ---------- fill WellSky's Add Problem window (bridge.js, page world) ----------
+    const EV = 'wwp:poc1:';
+    const ping = (ms = 500) => new Promise(resolve => {
+      const on = () => { clearTimeout(t); document.removeEventListener(EV + 'pong', on); resolve(true); };
+      const t = setTimeout(() => { document.removeEventListener(EV + 'pong', on); resolve(false); }, ms);
+      document.addEventListener(EV + 'pong', on);
+      document.dispatchEvent(new CustomEvent(EV + 'ping'));
+    });
+    async function ensureBridge() {
+      if (await ping()) return true;
+      await chrome.runtime.sendMessage({ type: 'wwp:injectPoc' }).catch(() => null);
+      return ping(1000);
+    }
+    let filling = false;
+    document.addEventListener(EV + 'status', e => {
+      try { const d = JSON.parse(e.detail); if (filling && d.msg) { setStatus(d.msg, d.err); ctx.toast(d.msg, d.err); } } catch { /* not ours */ }
+    });
+    async function fillOne(i) {
+      const r = state.rows[i];
+      if (!r || filling || !P.canFill(r.evalInfo, r.status)) return;
+      filling = true;
+      try {
+        // Someone may have added it since the list loaded.
+        setStatus(`${r.p.name}: checking the Plan of Care again…`);
+        const { token } = await getSession();
+        const res = await json('/Interactant/get/HOHCPLNL', P.buildPlanBody({ userId: state.userId, token, facility: state.facility, account: r.acct, mrn: r.p.mrn }));
+        if (!res.ok) throw new Error(`Couldn't check the Plan of Care (HTTP ${res.status}).`);
+        r.status = P.planStatus(P.parsePlan(res.text), DISC, CL.ymd(new Date()));
+        update(r); render();
+        if (r.status.present) { setStatus(`${r.p.name} already has a PT plan of care. Nothing was filled.`); return; }
+        if (!await ensureBridge()) throw new Error("WellSky isn't answering the extension. Refresh the WellSky page (F5) and try again.");
+        const detail = { lv6: state.facility, account: r.acct, mrn: r.p.mrn || '', ...P.fillPlan(r.evalInfo.note.date, r.evalInfo.goals, DISC) };
+        const done = new Promise(resolve => {
+          const t = setTimeout(() => { document.removeEventListener(EV + 'filled', on); resolve({ ok: false, error: 'WellSky took too long. Check the Plan of Care window.' }); }, 180000);
+          const on = e => { clearTimeout(t); document.removeEventListener(EV + 'filled', on); try { resolve(JSON.parse(e.detail)); } catch { resolve({ ok: false, error: 'No answer from WellSky.' }); } };
+          document.addEventListener(EV + 'filled', on);
+        });
+        ctx.hide();
+        document.dispatchEvent(new CustomEvent(EV + 'fill', { detail: JSON.stringify(detail) }));
+        const out = await done;
+        const msg = `${r.p.name}: ${out.ok ? out.message : out.error}`;
+        setStatus(msg, !out.ok); ctx.toast(msg, !out.ok);
+      } catch (e) {
+        setStatus(e.message, true); ctx.toast(e.message, true);
+      } finally { filling = false; }
+    }
+
     async function copy(i) {
       const r = state.rows[i];
       const text = r && r.evalInfo && P.goalsText(r.evalInfo.goals);
@@ -224,6 +276,8 @@
       savePrefs(); render();
     });
     view.addEventListener('click', e => {
+      const f = e.target.closest('[data-fill]');
+      if (f) { fillOne(+f.dataset.fill); return; }
       const c = e.target.closest('[data-copy]');
       if (c) { copy(+c.dataset.copy); return; }
       const row = e.target.closest('[data-row]');
