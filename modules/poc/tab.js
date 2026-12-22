@@ -41,7 +41,7 @@
         <p class="poc-legend">Every patient with a PT eval needs an open <b>${esc(P.DISCIPLINES.PT.title)}</b> problem on the Plan of Care,
           with the eval's goals (the STG and LTG under <b>Therapy Goals:</b> in Physical Therapy Diagnosis/Assessment) as its goals.
           Click a row to see each goal and copy them. <b>Fill in WellSky</b> (no PT problem yet) opens Plan of Care and fills WellSky's
-          Add Problem window: the problem dated the eval, each STG (target +7 days) and LTG (target +1 month) reviewed with Patient, and the
+          Add Problem window: the problem dated the eval, each STG (target +7 days) and LTG (target +30 days) reviewed with Patient, and the
           PT interventions for PT and PTA. It stops there: check it and press <b>Add</b> yourself.</p>
       </div>`;
     const $ = s => view.querySelector(s);

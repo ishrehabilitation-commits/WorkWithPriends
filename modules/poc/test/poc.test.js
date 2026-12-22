@@ -124,12 +124,12 @@ test('goals copy as numbered STG and LTG lists', () => {
   assert.equal(P.goalsText({ stg: ['A', 'B'], ltg: ['C'] }), 'STG:\r\n1. A\r\n2. B\r\n\r\nLTG:\r\n1. C');
 });
 
-test('goal target dates: STG +7 days, LTG the same day next month', () => {
+test('goal target dates: STG +7 days, LTG +30 days', () => {
   assert.equal(P.stgTarget(20261222), '20261229');
   assert.equal(P.stgTarget('20261228'), '20270104');
-  assert.equal(P.ltgTarget(20261217), '20270117');
-  assert.equal(P.ltgTarget('20261222'), '20270122');
-  assert.equal(P.ltgTarget('20270131'), '20270228');
+  assert.equal(P.ltgTarget(20261217), '20270116');
+  assert.equal(P.ltgTarget('20261222'), '20270121');
+  assert.equal(P.ltgTarget('20270131'), '20270302');
 });
 
 test('the fill uses the eval date, its goals and the PT interventions', () => {
@@ -138,7 +138,7 @@ test('the fill uses the eval date, its goals and the PT interventions', () => {
   assert.equal(f.classification, 'Physical Therapy');
   assert.equal(f.effective, '20261222');
   assert.deepEqual(f.stg, [{ text: 'Walk 50 ft.', target: '20261229' }]);
-  assert.deepEqual(f.ltg.map(g => g.target), ['20270122', '20270122']);
+  assert.deepEqual(f.ltg.map(g => g.target), ['20270121', '20270121']);
   assert.deepEqual(f.interventions, ['Therapeutic Exercise', 'Therapeutic Activity', 'Neuromuscular Re-education',
     'Gait Training', 'Manual Therapy', 'Group Therapy', 'Modalities']);
   assert.deepEqual(f.disciplines, ['Physical Therapist', 'Physical Therapist Assistant']);
