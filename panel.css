@@ -478,6 +478,28 @@ td.tot { font-weight: 600; border-left: 1px solid var(--line); }
 .teamconf .tc-muted { color: var(--muted); }
 .teamconf .tc-legend { margin: 8px 6px; font-size: 11px; color: var(--muted); white-space: normal; }
 
+/* Plan of Care tab (modules/poc/tab.js) */
+.poc .poc-who { margin-left: auto; font-size: 11px; color: var(--muted); }
+.poc .view { overflow: auto; }
+.poc .poc-list { width: 100%; border-collapse: collapse; font-size: 12px; }
+.poc .poc-list th, .poc .poc-list td { padding: 3px 6px; border-bottom: 1px solid #e3e8ee; text-align: left; white-space: nowrap; vertical-align: top; }
+.poc .poc-list th { position: sticky; top: 0; background: #f4f7fa; font-weight: 600; }
+.poc .poc-row { cursor: pointer; }
+.poc .poc-row:hover, .poc .poc-row.open { background: #f4f9ff; }
+.poc .poc-review { white-space: normal; font-size: 11px; }
+.poc .poc-detail td { white-space: normal; background: #fafcfe; }
+.poc .poc-detail ol, .poc .poc-detail ul { margin: 2px 0 6px 18px; padding: 0; }
+.poc .poc-detail li.on { color: var(--met); }
+.poc .poc-detail li.off { color: var(--short); }
+.poc .poc-glabel { font-weight: 700; font-size: 11px; margin-top: 4px; }
+.poc .poc-detail button { padding: 2px 8px; border: 1px solid #b9c6d3; border-radius: 3px; background: #fff; font-size: 11px; cursor: pointer; }
+.poc .poc-empty { padding: 14px 6px; color: var(--muted); white-space: normal; }
+.poc .poc-good, .poc .poc-ok { color: var(--met); font-weight: 600; }
+.poc .poc-bad { color: var(--short); font-weight: 700; }
+.poc .poc-warn { color: #8a5a00; font-weight: 600; }
+.poc .poc-muted { color: var(--muted); font-weight: normal; }
+.poc .poc-legend { margin: 8px 6px; font-size: 11px; color: var(--muted); white-space: normal; }
+
 .caseload .cl-tc { display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 8px; font-size: 10px; font-weight: 700; }
 .caseload .cl-tc.ok { background: #dff1e5; color: var(--met); }
 .caseload .cl-tc.due { background: #fff3c4; color: #8a5a00; }
