@@ -186,8 +186,8 @@ picker in the header applies to every tab.
   problem yet, **Fill in WellSky** checks the plan again, opens the chart on
   Plan of Care (its tab, or Clinical Documentation > Plan of Care) and fills
   WellSky's own Add Problem window (`bridge.js`): the problem dated the eval,
-  Classification Physical Therapy, each STG (target +7 days) and LTG (target the
-  same day next month) reviewed with Patient, and Therapeutic Exercise,
+  Classification Physical Therapy, each STG (target +7 days) and LTG (target +30
+  days) reviewed with Patient, and Therapeutic Exercise,
   Therapeutic Activity, Neuromuscular Re-education, Gait Training, Manual
   Therapy, Group Therapy and Modalities for Physical Therapist and Physical
   Therapist Assistant. It never presses **Add**: review and press it yourself

@@ -175,14 +175,10 @@
   /* ---------- the fill (WellSky's own Add Problem window, bridge.js) ---------- */
   const pad = n => String(n).padStart(2, '0');
   const fromDate = d => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`;
-  // STG target: 7 days after the eval. LTG target: the same day a month later (WellSky's
-  // own entries: 12/17 -> 1/17, 12/22 -> 1/22), the month's last day when it has no such day.
-  function stgTarget(ymd) { const d = toDate(String(ymd)); d.setDate(d.getDate() + 7); return fromDate(d); }
-  function ltgTarget(ymd) {
-    const d = toDate(String(ymd)), day = d.getDate();
-    const last = new Date(d.getFullYear(), d.getMonth() + 2, 0).getDate();
-    return fromDate(new Date(d.getFullYear(), d.getMonth() + 1, Math.min(day, last)));
-  }
+  // STG target: 7 days after the eval. LTG target: exactly 30 days after it (Jake, 12/22).
+  const plusDays = (ymd, n) => { const d = toDate(String(ymd)); d.setDate(d.getDate() + n); return fromDate(d); };
+  const stgTarget = ymd => plusDays(ymd, 7);
+  const ltgTarget = ymd => plusDays(ymd, 30);
   // Can this row be filled? Needs an eval with at least one STG and LTG, and no open PT problem.
   function canFill(evalInfo, status) {
     const g = evalInfo && evalInfo.goals;

@@ -7,7 +7,7 @@
  *   2. Problems > Add Free Form. Problem "Physical Therapy: Mobility Impairments",
  *      Effective Date = eval date, Classification "Physical Therapy".
  *   3. Outcomes/Goals > Add Free Form for each STG (target eval + 7 days) and LTG (target
- *      eval + 1 month): Outcome/Goal text, Effective Date, Target Date, Reviewed With
+ *      eval + 30 days): Outcome/Goal text, Effective Date, Target Date, Reviewed With
  *      "Patient", Save.
  *   4. Interventions > Add Free Form for each PT intervention: text, Effective Date,
  *      Responsible Disciplines 1 Physical Therapist, 2 Physical Therapist Assistant, Save.
