@@ -123,3 +123,37 @@ test('the plan request is read only and carries the account', () => {
 test('goals copy as numbered STG and LTG lists', () => {
   assert.equal(P.goalsText({ stg: ['A', 'B'], ltg: ['C'] }), 'STG:\r\n1. A\r\n2. B\r\n\r\nLTG:\r\n1. C');
 });
+
+test('goal target dates: STG +7 days, LTG the same day next month', () => {
+  assert.equal(P.stgTarget(20261222), '20261229');
+  assert.equal(P.stgTarget('20261228'), '20270104');
+  assert.equal(P.ltgTarget(20261217), '20270117');
+  assert.equal(P.ltgTarget('20261222'), '20270122');
+  assert.equal(P.ltgTarget('20270131'), '20270228');
+});
+
+test('the fill uses the eval date, its goals and the PT interventions', () => {
+  const f = P.fillPlan(20261222, { stg: ['Walk 50 ft.'], ltg: ['Walk 150 ft.', 'Transfers at MI.'] });
+  assert.equal(f.problem, 'Physical Therapy: Mobility Impairments');
+  assert.equal(f.classification, 'Physical Therapy');
+  assert.equal(f.effective, '20261222');
+  assert.deepEqual(f.stg, [{ text: 'Walk 50 ft.', target: '20261229' }]);
+  assert.deepEqual(f.ltg.map(g => g.target), ['20270122', '20270122']);
+  assert.deepEqual(f.interventions, ['Therapeutic Exercise', 'Therapeutic Activity', 'Neuromuscular Re-education',
+    'Gait Training', 'Manual Therapy', 'Group Therapy', 'Modalities']);
+  assert.deepEqual(f.disciplines, ['Physical Therapist', 'Physical Therapist Assistant']);
+});
+
+test('fill is offered only with an eval, both goal kinds and no open PT problem', () => {
+  const ev = { note: { date: 20261222 }, goals: { stg: ['a'], ltg: ['b'] } };
+  assert.equal(P.canFill(ev, { present: false }), true);
+  assert.equal(P.canFill(ev, { present: true }), false);
+  assert.equal(P.canFill(ev, null), false);
+  assert.equal(P.canFill({ ...ev, goals: { stg: ['a'], ltg: [] } }, { present: false }), false);
+});
+
+test('reads goals between ===== rules with bare STG/LTG headings', () => {
+  const g = P.evalGoals(evalResp(['===============', 'Therapy Goals:', '===============', 'STG', 'Pt will walk 20 ft.', '', 'LTG',
+    'Pt will walk 100 ft. '].join('\n')));
+  assert.deepEqual(g, { found: true, stg: ['Pt will walk 20 ft.'], ltg: ['Pt will walk 100 ft.'], error: null });
+});

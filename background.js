@@ -143,6 +143,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   return true;
 });
 
+// Plan of Care: its page helper, for a WellSky page that was open before an update.
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg?.type !== "wwp:injectPoc" || sender.id !== chrome.runtime.id || !sender.tab?.id) return;
+  if (!/^https:\/\/[^/]+\.specialtycare\.wellsky\.com\//.test(sender.url ?? "")) return;
+  chrome.scripting
+    .executeScript({ target: { tabId: sender.tab.id, frameIds: [sender.frameId ?? 0] }, files: ["modules/poc/bridge.js"], world: "MAIN" })
+    .then(() => sendResponse({ ok: true }))
+    .catch((e) => sendResponse({ ok: false, error: e.message }));
+  return true;
+});
+
 // Eval Fill OCR: scanned packet pages are read by Tesseract.js in an offscreen
 // document (extension pages may run WebAssembly; WellSky's page can't start our workers).
 // The page image stays in the browser. The document closes after a few idle minutes.

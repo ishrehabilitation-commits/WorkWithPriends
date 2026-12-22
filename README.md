@@ -179,7 +179,7 @@ picker in the header applies to every tab.
   Page events are `wwp:tc6:*` (bump with every `bridge.js` change). Tests:
   `node --test modules/teamconf/test/*.test.js`.
 
-- **Plan of Care** (`modules/poc/`, PT only for now, read only) checks
+- **Plan of Care** (`modules/poc/`, PT only for now) checks
   everyone on the PT caseload at the header's facility (the Caseload tab's list,
   with its LTAC/IRF choice). For each patient it shows the newest PT eval (E79)
   and who wrote it, whether the Plan of Care has an open **Physical Therapy:
@@ -188,8 +188,17 @@ picker in the header applies to every tab.
   are the STG and LTG under **Therapy Goals:** in question 7824 (Physical
   Therapy Diagnosis/Assessment), read with HXHFORM R. Duplicate PT problems and
   goals open past their target date are listed to review. Click a row for each
-  goal marked on the plan or not, and **Copy goals** for pasting into WellSky's
-  Plan of Care window. Nothing is written to WellSky. Tests:
+  goal marked on the plan or not, and **Copy goals**. When there's no PT
+  problem yet, **Fill in WellSky** checks the plan again, opens the chart on
+  Plan of Care (its tab, or Clinical Documentation > Plan of Care) and fills
+  WellSky's own Add Problem window (`bridge.js`): the problem dated the eval,
+  Classification Physical Therapy, each STG (target +7 days) and LTG (target the
+  same day next month) reviewed with Patient, and Therapeutic Exercise,
+  Therapeutic Activity, Neuromuscular Re-education, Gait Training, Manual
+  Therapy, Group Therapy and Modalities for Physical Therapist and Physical
+  Therapist Assistant. It never presses **Add**: review and press it yourself
+  (that's when WellSky saves, HOHCPLN). Page events are `wwp:poc1:*` (bump with
+  every `bridge.js` change). Tests:
   `node --test modules/poc/test/*.test.js`.
 
 **Settings** (the gear in the header) are saved per WellSky user name in this
@@ -310,7 +319,9 @@ the helper in `updater/` and reloads the extension. To ship an update, bump
   (Document Storage lookup, guided and quick fill); `irf-screen-extractor.js`
   (IRF Pre-admission Screen); `ocr.html`/`ocr.js` (offscreen OCR).
 - `modules/poc/`: `poc-data.js` (eval goals, Plan of Care status, goal
-  matching; pure, tested in Node) and `tab.js` (the Plan of Care tab).
+  matching, the fill's values; pure, tested in Node), `tab.js` (the Plan of
+  Care tab) and in the page `bridge.js` (fills the Add Problem window, never
+  presses Add).
 - `background.js`: session cookies, the update check, the toolbar button and
   the LTRAX sync.
 - `page-bridge.js`: reads the signed-in WellSky user ID for the minutes tab.
