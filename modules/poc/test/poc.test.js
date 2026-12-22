@@ -198,30 +198,52 @@ test('balance: dynamic wins over static; one step for STG, two for LTG, capped a
   assert.equal(P.buildGoals(evalForm({})).found, false);
 });
 
-test('GG: LTG is the discharge goal, STG one level above admission when still below it', () => {
-  const g = P.buildGoals(evalForm({ gg: { sitStand: ['02', '05'], chair: ['03', '04'], roll: ['04', '04'], sitLie: ['88', '05'], lieSit: ['02', ''] } }));
-  assert.deepEqual(g.stg, ['Patient will come to a standing position from sitting in a chair, wheelchair, or on the side of the bed with 03. Partial/moderate assistance.']);
+test('GG: STG one level above admission, LTG the highest level of the discharge goal', () => {
+  const g = P.buildGoals(evalForm({ gg: { roll: ['02', '04'], chair: ['03', '03'], sitStand: ['04', '04'], lieSit: ['02', ''] } }));
+  assert.deepEqual(g.stg, [
+    'Patient will roll from lying on back to left and right side, and return to lying on back on the bed with MOD Assist to improve repositioning and mobility in bed.',
+    // 04 -> 04: CGA at admission, so SBA, then SUPERVISION. 03 -> 03: MOD to MIN, LTG only.
+    'Patient will come to a standing position from sitting in a chair, wheelchair, or on the side of the bed with SBA to improve ability to transition for performing standing tasks.']);
   assert.deepEqual(g.ltg, [
-    'Patient will come to a standing position from sitting in a chair, wheelchair, or on the side of the bed with 05. Setup or clean-up assistance.',
-    'Patient will transfer to and from a bed to a chair (or wheelchair) with 04. Supervision or touching assistance.']);
+    'Patient will roll from lying on back to left and right side, and return to lying on back on the bed with SUPERVISION to improve repositioning and mobility in bed.',
+    'Patient will come to a standing position from sitting in a chair, wheelchair, or on the side of the bed with SUPERVISION to improve ability to transition for performing standing tasks.',
+    'Patient will transfer to and from a bed to a chair (or wheelchair) with MIN Assist to get into/out of bed with improved independence.']);
   const why = Object.fromEntries(g.skipped.map(x => [x.item, x.why]));
-  assert.equal(why.roll, 'already at its discharge goal');
-  assert.equal(why.sitLie, 'admission is 88');
   assert.equal(why.lieSit, 'no discharge goal');
 });
 
-test('one gait goal and one wheelchair goal: the farthest distance that has a goal', () => {
-  const g = P.buildGoals(evalForm({ gg: { walk10: ['03', '05'], walk50: ['02', '04'], walk150: ['88', '04'], wheel50: ['02', '05'], wheel150: ['', ''] } }));
-  assert.deepEqual(g.ltg, [
-    'Patient will walk at least 50 feet and make two turns with 04. Supervision or touching assistance.',
-    'Patient will wheel at least 50 feet and make two turns with 05. Setup or clean-up assistance.']);
-  assert.deepEqual(g.stg, [
-    'Patient will walk at least 50 feet and make two turns with 03. Partial/moderate assistance.',
-    'Patient will wheel at least 50 feet and make two turns with 03. Partial/moderate assistance.']);
+test('GG: 88 at admission gives STG MAX Assist and LTG the goal; 88 on both gives nothing', () => {
+  const g = P.buildGoals(evalForm({ gg: { toiletXfer: ['88', '03'], sitLie: ['88', '88'] } }));
+  assert.deepEqual(g.stg, ['Patient will get on and off a toilet or commode with MAX Assist to improve ability to perform toileting and hygiene with increased independence.']);
+  assert.deepEqual(g.ltg, ['Patient will get on and off a toilet or commode with MIN Assist to improve ability to perform toileting and hygiene with increased independence.']);
+  assert.deepEqual(g.skipped.find(x => x.item === 'sitLie'), { item: 'sitLie', why: 'discharge goal is 88' });
+});
+
+test('gait: one STG and one LTG at different distances', () => {
+  // Jake's 12/22 patient: 10 and 50 ft scored 01, 150 ft not attempted, every goal 03.
+  const g = P.buildGoals(evalForm({ gg: { walk10: ['01', '03'], walk50: ['01', '03'], walk150: ['88', '03'] } }));
+  assert.deepEqual(g.stg, ['Patient will walk at least 100 feet with MAX Assist to improve ability to perform functional mobility independently.']);
+  assert.deepEqual(g.ltg, ['Patient will walk at least 150 feet with MIN Assist to improve ability to perform functional mobility independently.']);
+  // Same distance: the level changes instead.
+  const same = P.buildGoals(evalForm({ gg: { wheel50: ['02', '05'], wheel150: ['', ''] } }));
+  assert.deepEqual(same.stg, ['Patient will wheel at least 50 feet and make two turns with MOD Assist to improve ability to perform wheelchair mobility.']);
+  assert.deepEqual(same.ltg, ['Patient will wheel at least 50 feet and make two turns with SETUP to improve ability to perform wheelchair mobility.']);
+  // Only 10 ft walked, goal at 50 ft: halfway is 25 ft.
+  const short = P.buildGoals(evalForm({ gg: { walk10: ['02', '04'], walk50: ['88', '04'] } }));
+  assert.match(short.stg[0], /walk at least 25 feet with MOD Assist/);
+  assert.match(short.ltg[0], /walk at least 50 feet and make two turns with SUPERVISION/);
 });
 
 test('OT builds from its ADL items only', () => {
   const g = P.buildGoals(evalForm({ gg: { eating: ['05', '06'], chair: ['02', '05'] } }), 'OT');
-  assert.deepEqual(g.stg, []);
-  assert.deepEqual(g.ltg, ['Patient will use suitable utensils to bring food and/or liquid to the mouth and swallow food and/or liquid once the meal is placed/setup with 06. Independent.']);
+  assert.deepEqual(g.stg, ['Patient will use suitable utensils to bring food and/or liquid to the mouth and swallow food and/or liquid once the meal is placed/setup with MODIFIED INDEPENDENT.']);
+  assert.deepEqual(g.ltg, ['Patient will use suitable utensils to bring food and/or liquid to the mouth and swallow food and/or liquid once the meal is placed/setup with INDEPENDENT.']);
+});
+
+test('target dates are never today or earlier', () => {
+  assert.deepEqual(P.targets(20261222, 20261222), { stg: '20261229', ltg: '20270121' });
+  assert.deepEqual(P.targets(20261215, 20261222), { stg: '20261223', ltg: '20270114' });
+  assert.deepEqual(P.targets(20261110, 20261222), { stg: '20261223', ltg: '20261229' });
+  const f = P.fillPlan(20261215, { stg: ['a'], ltg: ['b'] }, 'PT', 20261222);
+  assert.equal(f.stg[0].target, '20261223');
 });

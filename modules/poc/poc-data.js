@@ -115,30 +115,42 @@
 
   /* ---------- goals built from the eval's own answers (Jake, 12/22) ---------- */
   // GG items: admission question -> its Discharge Goal question. The numbers are the same on
-  // E79 (PT) and E81 (OT). text = what follows "Patient will", from the item's definition.
+  // E79 (PT) and E81 (OT). text = what follows "Patient will", from the item's definition;
+  // why = the functional reason that ends the goal (Jake, 12/22; PT only so far).
   const GG = {
-    roll: { q: 7734, goal: 7766, text: 'roll from lying on back to left and right side, and return to lying on back on the bed' },
-    sitLie: { q: 7735, goal: 7767, text: 'move from sitting on side of bed to lying flat on the bed' },
-    lieSit: { q: 7736, goal: 7768, text: 'move from lying on the back to sitting on the side of the bed with no back support' },
-    sitStand: { q: 7737, goal: 7769, text: 'come to a standing position from sitting in a chair, wheelchair, or on the side of the bed' },
-    chair: { q: 7738, goal: 7770, text: 'transfer to and from a bed to a chair (or wheelchair)' },
-    toiletXfer: { q: 7761, goal: 7785, text: 'get on and off a toilet or commode' },
-    walk10: { q: 7740, goal: 7772, text: 'walk at least 10 feet in a room, corridor, or similar space' },
-    walk50: { q: 7741, goal: 7773, text: 'walk at least 50 feet and make two turns' },
-    walk150: { q: 7742, goal: 7774, text: 'walk at least 150 feet in a corridor or similar space' },
-    wheel50: { q: 7748, goal: 7780, text: 'wheel at least 50 feet and make two turns' },
-    wheel150: { q: 7749, goal: 7781, text: 'wheel at least 150 feet in a corridor or similar space' },
+    roll: { q: 7734, goal: 7766, text: 'roll from lying on back to left and right side, and return to lying on back on the bed', why: 'to improve repositioning and mobility in bed' },
+    sitLie: { q: 7735, goal: 7767, text: 'move from sitting on side of bed to lying flat on the bed', why: 'to improve ability to get into bed' },
+    lieSit: { q: 7736, goal: 7768, text: 'move from lying on the back to sitting on the side of the bed with no back support', why: 'to improve ability to get out of bed' },
+    sitStand: { q: 7737, goal: 7769, text: 'come to a standing position from sitting in a chair, wheelchair, or on the side of the bed', why: 'to improve ability to transition for performing standing tasks' },
+    chair: { q: 7738, goal: 7770, text: 'transfer to and from a bed to a chair (or wheelchair)', why: 'to get into/out of bed with improved independence' },
+    toiletXfer: { q: 7761, goal: 7785, text: 'get on and off a toilet or commode', why: 'to improve ability to perform toileting and hygiene with increased independence' },
+    walk10: { q: 7740, goal: 7772, mode: 'walk', feet: 10 },
+    walk50: { q: 7741, goal: 7773, mode: 'walk', feet: 50 },
+    walk150: { q: 7742, goal: 7774, mode: 'walk', feet: 150 },
+    wheel50: { q: 7748, goal: 7780, mode: 'wheel', feet: 50 },
+    wheel150: { q: 7749, goal: 7781, mode: 'wheel', feet: 150 },
     eating: { q: 7754, goal: 7762, text: 'use suitable utensils to bring food and/or liquid to the mouth and swallow food and/or liquid once the meal is placed/setup' },
     oral: { q: 7755, goal: 7763, text: 'use suitable items to clean teeth' },
     toiletHyg: { q: 7756, goal: 7764, text: 'maintain perineal hygiene, adjust clothes before and after voiding or having a bowel movement' },
     washUB: { q: 9366, goal: 9367, text: 'wash, rinse, and dry the face, hands, chest, and arms while sitting in a chair or bed' },
   };
-  // Each discipline's items, in order. A group gives one goal: its first item that has a goal
-  // (the farthest walk, the farthest wheel).
+  const DISTANCE = {
+    walk: { name: 'Gait', keys: ['walk10', 'walk50', 'walk150'], why: 'to improve ability to perform functional mobility independently' },
+    wheel: { name: 'Wheelchair', keys: ['wheel50', 'wheel150'], why: 'to improve ability to perform wheelchair mobility' },
+  };
+  // Each discipline's items, in order. 'walk' and 'wheel' give one goal pair each.
   const GOAL_ITEMS = {
-    PT: ['roll', 'sitLie', 'lieSit', 'sitStand', 'chair', 'toiletXfer', ['walk150', 'walk50', 'walk10'], ['wheel150', 'wheel50']],
+    PT: ['roll', 'sitLie', 'lieSit', 'sitStand', 'chair', 'toiletXfer', 'walk', 'wheel'],
     OT: ['eating', 'oral', 'toiletHyg', 'washUB'],
   };
+  // Assist levels, lowest first, with the GG score each falls under (Jake, 12/22). An admission
+  // score starts at the lowest level in its score; a discharge goal means the highest.
+  const LEVELS = [[1, 'DEPENDENT'], [2, 'MAX Assist'], [3, 'MOD Assist'], [3, 'MIN Assist'], [4, 'CGA'], [4, 'SBA'],
+    [4, 'SUPERVISION'], [5, 'SETUP'], [6, 'MODIFIED INDEPENDENT'], [6, 'INDEPENDENT']];
+  const lowest = code => LEVELS.findIndex(l => l[0] === code);
+  const highest = code => LEVELS.map(l => l[0]).lastIndexOf(code);
+  const MAX_ASSIST = lowest(2);
+  const levelWord = i => LEVELS[i][1];
   const BALANCE_SCALE = ['P-', 'P', 'P+', 'F-', 'F', 'F+', 'G-', 'G', 'G+'];
   const BALANCE_WORD = { P: 'POOR', F: 'FAIR', G: 'GOOD' };
   // "F-" -> "FAIR(-)", "G" -> "GOOD"
@@ -163,24 +175,65 @@
     }
     return out;
   }
-  // "03. Partial/moderate assistance" -> 3; 07/09/10/88 and blanks -> null (no level to build on).
+  // "03. Partial/moderate assistance" -> 3; 07/09/10/88 and blanks -> null.
   const ggLevel = v => { const m = /^0*(\d{1,2})\s*[.\-)]/.exec(clean(v)); const n = m ? Number(m[1]) : NaN; return n >= 1 && n <= 6 ? n : null; };
-  const ggOption = (q, level) => q.options.find(o => ggLevel(o) === level) || '';
-  const sentence = (what, level) => `Patient will ${what} with ${clean(level).replace(/\.$/, '')}.`;
+  const ggCode = v => { const m = /^0*(\d{1,2})\s*[.\-)]/.exec(clean(v)); return m ? m[1].padStart(2, '0') : ''; };
+  const say = (what, lvl, why) => `Patient will ${what} with ${levelWord(lvl)}${why ? ' ' + why : ''}.`;
 
-  // One GG item -> { stg, ltg } texts, or { skip: reason }.
-  //  LTG = the eval's Discharge Goal. STG = one level above admission, only when that is still
-  //  below the goal (otherwise LTG only). Nothing when admission is 88/blank, the goal is blank,
-  //  or admission already meets the goal.
-  function ggGoal(byNum, key) {
+  // Where an item starts and ends on LEVELS. -> { start (index, or null when not attempted), end } | { skip }
+  //  Admission 01-06 starts at that score's lowest level; 07/09/10/88 start below MAX Assist (so the
+  //  STG is MAX Assist); blank has nothing to build on. The end is the discharge goal's highest level.
+  function span(byNum, key) {
     const it = GG[key], q = byNum.get(it.q), g = byNum.get(it.goal);
     if (!q) return { skip: 'not on this eval' };
     const adm = ggLevel(q.picked), goal = g ? ggLevel(g.picked) : null;
-    if (adm == null) return { skip: q.picked ? `admission is ${q.picked.slice(0, 2)}` : 'admission is blank' };
-    if (goal == null) return { skip: 'no discharge goal' };
-    if (adm >= goal) return { skip: 'already at its discharge goal' };
-    const out = { ltg: sentence(it.text, g.picked) };
-    if (adm + 1 < goal) out.stg = sentence(it.text, ggOption(g, adm + 1) || ggOption(q, adm + 1));
+    if (adm == null && !q.picked) return { skip: 'admission is blank' };
+    if (goal == null) return { skip: g && g.picked ? `discharge goal is ${ggCode(g.picked)}` : 'no discharge goal' };
+    const start = adm == null ? null : lowest(adm), end = highest(goal);
+    if (start != null && end <= start) return { skip: 'already at its discharge goal' };
+    return { start, end };
+  }
+  // STG one level up from admission (MAX Assist when not attempted), only while below the LTG.
+  const stgLevel = (start, end) => { const i = start == null ? MAX_ASSIST : start + 1; return i < end ? i : null; };
+
+  // One GG item -> { stg?, ltg } texts, or { skip: reason }.
+  function ggGoal(byNum, key) {
+    const it = GG[key], r = span(byNum, key);
+    if (r.skip) return r;
+    const out = { ltg: say(it.text, r.end, it.why) }, st = stgLevel(r.start, r.end);
+    if (st != null) out.stg = say(it.text, st, it.why);
+    return out;
+  }
+
+  // Gait or wheelchair: one STG and one LTG for the group, at different distances when they can be.
+  //  LTG: the farthest distance with a discharge goal, at that goal's highest level.
+  //  STG: from the farthest distance scored 01-06 at admission, one level up, halfway (to the
+  //  nearest 25 ft) to the LTG distance; at the LTG distance when it's no farther. With nothing
+  //  scored (all 88), MAX Assist at the shortest distance with a goal.
+  const feetText = (mode, n) => `${mode} at least ${n} feet${n === 50 ? ' and make two turns' : ''}`;
+  function distanceGoal(byNum, mode) {
+    const D = DISTANCE[mode];
+    const items = D.keys.map(k => ({ k, feet: GG[k].feet, q: byNum.get(GG[k].q), g: byNum.get(GG[k].goal) })).filter(x => x.q);
+    if (!items.length) return { skip: 'not on this eval' };
+    const withGoal = items.filter(x => x.g && ggLevel(x.g.picked) != null);
+    if (!withGoal.length) return { skip: items.every(x => !x.q.picked) ? 'not scored' : 'no discharge goal' };
+    const far = withGoal[withGoal.length - 1], end = highest(ggLevel(far.g.picked));
+    const scored = items.filter(x => ggLevel(x.q.picked) != null);
+    const base = scored[scored.length - 1];
+    const out = { ltg: say(feetText(mode, far.feet), end, D.why) };
+    if (!base) {
+      const near = withGoal[0];
+      if (MAX_ASSIST < end || near.feet < far.feet) out.stg = say(feetText(mode, near.feet), MAX_ASSIST, D.why);
+      return out;
+    }
+    const start = lowest(ggLevel(base.q.picked)), lvl = start + 1;
+    if (far.feet > base.feet) {
+      const feet = Math.max(25, Math.round((base.feet + far.feet) / 2 / 25) * 25);
+      out.stg = say(feetText(mode, feet), Math.min(lvl, LEVELS.length - 1), D.why);
+    } else {
+      if (end <= start) return { skip: 'already at its discharge goal' };
+      if (lvl < end) out.stg = say(feetText(mode, far.feet), lvl, D.why);
+    }
     return out;
   }
 
@@ -219,13 +272,10 @@
     };
     add('Sitting balance', balanceGoal(qs, 'Sitting'));
     add('Standing balance', balanceGoal(qs, 'Standing'));
-    for (const entry of GOAL_ITEMS[disc] || []) {
-      const keys = Array.isArray(entry) ? entry : [entry];
-      const tries = keys.map(k => ({ k, r: ggGoal(byNum, k) }));
-      const hit = tries.find(t => !t.r.skip);
-      const name = k => { const q = byNum.get(GG[k].q); return q ? q.label.split(':')[0] : k; };
-      if (hit) add(name(hit.k), hit.r);
-      else add(keys.length > 1 ? (/^walk/.test(keys[0]) ? 'Gait' : 'Wheelchair') : name(keys[0]), { skip: tries.map(t => t.r.skip)[0] });
+    for (const key of GOAL_ITEMS[disc] || []) {
+      if (DISTANCE[key]) { add(DISTANCE[key].name, distanceGoal(byNum, key)); continue; }
+      const q = byNum.get(GG[key].q);
+      add(q ? q.label.split(':')[0] : key, ggGoal(byNum, key));
     }
     res.found = res.stg.length + res.ltg.length > 0;
     if (!res.found) res.error = 'No goals could be built from the eval (nothing scored below its goal).';
@@ -296,22 +346,31 @@
   /* ---------- the fill (WellSky's own Add Problem window, bridge.js) ---------- */
   const pad = n => String(n).padStart(2, '0');
   const fromDate = d => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`;
-  // STG target: 7 days after the eval. LTG target: exactly 30 days after it (Jake, 12/22).
+  // STG target 7 days after the eval, LTG 30 days after (Jake, 12/22). WellSky refuses a target of
+  // today or earlier: the STG is at least tomorrow, and when 30 days after the eval isn't past the
+  // STG any more, STG = tomorrow and LTG = a week from today.
   const plusDays = (ymd, n) => { const d = toDate(String(ymd)); d.setDate(d.getDate() + n); return fromDate(d); };
-  const stgTarget = ymd => plusDays(ymd, 7);
-  const ltgTarget = ymd => plusDays(ymd, 30);
+  function targets(evalYmd, todayYmd) {
+    const t = String(todayYmd || fromDate(new Date()));
+    let stg = plusDays(evalYmd, 7), ltg = plusDays(evalYmd, 30);
+    if (stg <= t) stg = plusDays(t, 1);
+    if (ltg <= stg) { stg = plusDays(t, 1); ltg = plusDays(t, 7); }
+    return { stg, ltg };
+  }
+  const stgTarget = (ymd, today) => targets(ymd, today || ymd).stg;
+  const ltgTarget = (ymd, today) => targets(ymd, today || ymd).ltg;
   // Can this row be filled? Needs an eval that gives at least one goal (an LTG), and no open PT problem.
   function canFill(evalInfo, status) {
     const g = evalInfo && evalInfo.goals;
     return !!(evalInfo && evalInfo.note && evalInfo.note.date && g && g.found && g.ltg.length && status && !status.present);
   }
   // -> the bridge's wwp:pocN:fill detail (minus the chart ids).
-  function fillPlan(evalDate, goals, disc = 'PT') {
-    const D = DISCIPLINES[disc], eff = String(evalDate);
+  function fillPlan(evalDate, goals, disc = 'PT', today) {
+    const D = DISCIPLINES[disc], eff = String(evalDate), t = targets(eff, today);
     return {
       problem: D.title, classification: D.classification, reviewedWith: D.reviewedWith, effective: eff,
-      stg: goals.stg.map(text => ({ text, target: stgTarget(eff) })),
-      ltg: goals.ltg.map(text => ({ text, target: ltgTarget(eff) })),
+      stg: goals.stg.map(text => ({ text, target: t.stg })),
+      ltg: goals.ltg.map(text => ({ text, target: t.ltg })),
       interventions: D.interventions.slice(), disciplines: D.disciplines.slice(),
     };
   }
@@ -353,7 +412,7 @@
   const needsSomething = s => s !== 'ok';
 
   const api = { DISCIPLINES, QUESTION_NUMBER, fixSparse, noteItems, assessmentText, extractGoals, evalGoals, latestEval,
-    GG, GOAL_ITEMS, BALANCE_SCALE, balanceText, evalQuestions, ggLevel, ggGoal, balanceGoal, buildGoals,
+    GG, GOAL_ITEMS, LEVELS, BALANCE_SCALE, balanceText, evalQuestions, ggLevel, ggGoal, distanceGoal, balanceGoal, buildGoals, targets,
     buildPlanBody, parsePlan, planStatus, compareGoals, goalsText, rowState, needsSomething, same,
     stgTarget, ltgTarget, canFill, fillPlan };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

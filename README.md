@@ -187,10 +187,15 @@ picker in the header applies to every tab.
   problem number 39001), and how many of the eval's goals are on it. The goals
   are built from the eval's answers (HXHFORM R): sitting and standing balance
   (dynamic when scored, else static; STG one step up, LTG two, capped at G+,
-  written like FAIR(-)), and each GG item below its Discharge Goal (LTG = the
-  discharge goal, STG = one level above admission while still below it; items
-  at 88, blank or with no discharge goal get none), with one gait goal and one
-  wheelchair goal from the farthest distance. Each starts "Patient will". OT
+  written like FAIR(-)), and each GG item below its Discharge Goal, in assist
+  levels (DEPENDENT, MAX, MOD, MIN Assist, CGA, SBA, SUPERVISION, SETUP,
+  MODIFIED INDEPENDENT, INDEPENDENT): an admission score starts at its lowest
+  level, the STG is one level up (MAX Assist when admission is 88), and the LTG
+  is the discharge goal's highest level. Gait and wheelchair get one STG/LTG
+  pair each: the LTG at the farthest distance with a goal, the STG one level up
+  from the farthest distance scored, halfway to the LTG distance. Each goal
+  starts "Patient will" and ends with the item's functional reason. Targets are
+  eval +7 / +30 days, never today or earlier (then tomorrow / a week out). OT
   goals (eating, oral hygiene, toileting hygiene, wash upper body) are built
   the same way but not offered in the tab yet. Duplicate PT problems and
   goals open past their target date are listed to review. Click a row for each
