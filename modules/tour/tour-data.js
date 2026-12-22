@@ -68,8 +68,8 @@
     },
     {
       id: 'poc', since: 3, target: 'tab:poc', title: 'Plan of Care',
-      text: 'Checks everyone on the PT caseload for an open <b>Physical Therapy: Mobility Impairments</b> plan of care ' +
-        'with the PT eval\'s STG and LTG as its goals. <b>Fill in WellSky</b> fills the Add Problem window from the eval; you review and press Add.',
+      text: 'Checks everyone on your PT or OT caseload for an open plan of care ' +
+        'with goals built from the eval. <b>Fill in WellSky</b> fills the Add Problem window from the eval; you review and press Add.',
     },
     {
       id: 'gear', since: 1, target: '.gear', wait: 'settingsOpen', title: 'Your settings',

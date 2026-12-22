@@ -173,8 +173,8 @@ picker in the header applies to every tab.
   Page events are `wwp:tc6:*` (bump with every `bridge.js` change). Tests:
   `node --test modules/teamconf/test/*.test.js`.
 
-- **Plan of Care** (`modules/poc/`, PT only for now) checks
-  everyone on the PT caseload at the header's facility (the Caseload tab's list,
+- **Plan of Care** (`modules/poc/`, PT or OT, defaulting to your WellSky
+  discipline) checks everyone on that caseload at the header's facility (the Caseload tab's list,
   with its LTAC/IRF choice). For each patient it shows the newest PT eval (E79)
   and who wrote it, whether the Plan of Care has an open **Physical Therapy:
   Mobility Impairments** problem (HOHCPLNL, open items; matched by that text or
@@ -190,8 +190,10 @@ picker in the header applies to every tab.
   from the farthest distance scored, halfway to the LTG distance. Each goal
   starts "Patient will" and ends with the item's functional reason. Targets are
   eval +7 / +30 days, never today or earlier (then tomorrow / a week out). OT
-  goals (eating, oral hygiene, toileting hygiene, wash upper body) are built
-  the same way but not offered in the tab yet. Duplicate PT problems and
+  goals (eating, oral hygiene, toileting hygiene, wash upper body, plus balance)
+  use the E81 eval, the problem **Occupational Therapy: ADL Impairments**,
+  Classification Occupational Therapy and Occupational Therapist / Occupational
+  Therapist Assistant on each intervention. Duplicate PT problems and
   goals open past their target date are listed to review. Click a row for each
   goal marked on the plan or not, and **Copy goals**. When there's no PT
   problem yet, **Fill in WellSky** checks the plan again, opens the chart on
@@ -202,7 +204,7 @@ picker in the header applies to every tab.
   Therapeutic Activity, Neuromuscular Re-education, Gait Training, Manual
   Therapy, Group Therapy and Modalities for Physical Therapist and Physical
   Therapist Assistant. It never presses **Add**: review and press it yourself
-  (that's when WellSky saves, HOHCPLN). Page events are `wwp:poc1:*` (bump with
+  (that's when WellSky saves, HOHCPLN). Page events are `wwp:poc2:*` (bump with
   every `bridge.js` change). Tests:
   `node --test modules/poc/test/*.test.js`.
 

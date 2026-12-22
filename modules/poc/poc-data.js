@@ -9,7 +9,7 @@
  *     open past their target date (planStatus).
  *  3. How many of the eval's goals are on the plan (compareGoals).
  *
- * PT only for now (Jake, 12/22: OT gets decided later with the OT). Nothing here writes
+ * PT and OT (E79 / E81). Nothing here writes
  * to WellSky: the plan is entered through WellSky's own Plan of Care window, which
  * bridge.js fills from fillPlan() and leaves for the therapist to press Add. */
 (function (root) {
@@ -26,6 +26,20 @@
       disciplines: ['Physical Therapist', 'Physical Therapist Assistant'],
       interventions: ['Therapeutic Exercise', 'Therapeutic Activity', 'Neuromuscular Re-education', 'Gait Training',
         'Manual Therapy', 'Group Therapy', 'Modalities'],
+      // How the bridge recognises the lookups' records: exact name, or one of these codes.
+      classificationCodes: ['PT'], disciplineCodes: [['PT'], ['PTA']],
+      balanceWhy: which => `to improve independence with ${which} tasks`,
+    },
+    // OT (Jake, 12/22): same flow with its own problem, classification and disciplines. Its problem
+    // number in WellSky isn't known yet, so it's matched by text only.
+    OT: {
+      title: 'Occupational Therapy: ADL Impairments', number: null, evalForm: 'E81',
+      classification: 'Occupational Therapy', reviewedWith: 'Patient',
+      disciplines: ['Occupational Therapist', 'Occupational Therapist Assistant'],
+      interventions: ['Therapeutic Exercise', 'Therapeutic Activity', 'Neuromuscular Re-education', 'Gait Training',
+        'Manual Therapy', 'Group Therapy', 'Modalities'],
+      classificationCodes: ['OT'], disciplineCodes: [['OT'], ['COTA', 'OTA']],
+      balanceWhy: which => `to perform ${which} tasks with increased safety and independence`,
     },
   };
 
@@ -116,7 +130,7 @@
   /* ---------- goals built from the eval's own answers (Jake, 12/22) ---------- */
   // GG items: admission question -> its Discharge Goal question. The numbers are the same on
   // E79 (PT) and E81 (OT). text = what follows "Patient will", from the item's definition;
-  // why = the functional reason that ends the goal (Jake, 12/22; PT only so far).
+  // why = the functional reason that ends the goal (Jake, 12/22).
   const GG = {
     roll: { q: 7734, goal: 7766, text: 'roll from lying on back to left and right side, and return to lying on back on the bed', why: 'to improve repositioning and mobility in bed' },
     sitLie: { q: 7735, goal: 7767, text: 'move from sitting on side of bed to lying flat on the bed', why: 'to improve ability to get into bed' },
@@ -129,10 +143,10 @@
     walk150: { q: 7742, goal: 7774, mode: 'walk', feet: 150 },
     wheel50: { q: 7748, goal: 7780, mode: 'wheel', feet: 50 },
     wheel150: { q: 7749, goal: 7781, mode: 'wheel', feet: 150 },
-    eating: { q: 7754, goal: 7762, text: 'use suitable utensils to bring food and/or liquid to the mouth and swallow food and/or liquid once the meal is placed/setup' },
-    oral: { q: 7755, goal: 7763, text: 'use suitable items to clean teeth' },
-    toiletHyg: { q: 7756, goal: 7764, text: 'maintain perineal hygiene, adjust clothes before and after voiding or having a bowel movement' },
-    washUB: { q: 9366, goal: 9367, text: 'wash, rinse, and dry the face, hands, chest, and arms while sitting in a chair or bed' },
+    eating: { q: 7754, goal: 7762, text: 'use suitable utensils to bring food and/or liquid to the mouth and swallow food and/or liquid once the meal is placed/setup', why: 'to perform feeding with increased independence' },
+    oral: { q: 7755, goal: 7763, text: 'use suitable items to clean teeth', why: 'to perform oral hygiene tasks with increased independence' },
+    toiletHyg: { q: 7756, goal: 7764, text: 'maintain perineal hygiene, adjust clothes before and after voiding or having a bowel movement', why: 'to perform toileting with increased independence' },
+    washUB: { q: 9366, goal: 9367, text: 'wash, rinse, and dry the face, hands, chest, and arms while sitting in a chair or bed', why: 'to perform bathing with increased independence' },
   };
   const DISTANCE = {
     walk: { name: 'Gait', keys: ['walk10', 'walk50', 'walk150'], why: 'to improve ability to perform functional mobility independently' },
@@ -239,7 +253,7 @@
 
   // Balance: dynamic when set, else static, else nothing; sitting and standing apart.
   // STG one step up, LTG two steps up, both capped at G+: from G only an LTG (G+), from G+ none.
-  function balanceGoal(qs, which) {
+  function balanceGoal(qs, which, disc = 'PT') {
     const find = kind => qs.find(q => new RegExp(`^${which}\\s*-\\s*${kind}\\s*:?$`, 'i').test(q.label));
     const code = q => { const m = q && /^\(\s*([PFG][+-]?)\s*\)/i.exec(q.picked); return m ? m[1].toUpperCase() : null; };
     const dyn = find('dynamic'), stat = find('static');
@@ -247,7 +261,8 @@
     if (!use) return { skip: 'not scored' };
     const [kind, c] = use, i = BALANCE_SCALE.indexOf(c), top = BALANCE_SCALE.length - 1;
     if (i < 0 || i >= top) return { skip: `already ${c}` };
-    const say = lvl => `Patient will demonstrate ${which.toLowerCase()}-${kind} balance of ${balanceText(lvl)} to improve independence with ${which.toLowerCase()} tasks.`;
+    const w = which.toLowerCase(), why = (DISCIPLINES[disc] || DISCIPLINES.PT).balanceWhy(w);
+    const say = lvl => `Patient will demonstrate ${w}-${kind} balance of ${balanceText(lvl)} ${why}.`;
     const ltgAt = Math.min(i + 2, top), out = { ltg: say(BALANCE_SCALE[ltgAt]) };
     if (i + 1 < ltgAt) out.stg = say(BALANCE_SCALE[i + 1]);
     return out;
@@ -270,8 +285,8 @@
       if (r.stg) res.stg.push(r.stg);
       res.ltg.push(r.ltg);
     };
-    add('Sitting balance', balanceGoal(qs, 'Sitting'));
-    add('Standing balance', balanceGoal(qs, 'Standing'));
+    add('Sitting balance', balanceGoal(qs, 'Sitting', disc));
+    add('Standing balance', balanceGoal(qs, 'Standing', disc));
     for (const key of GOAL_ITEMS[disc] || []) {
       if (DISTANCE[key]) { add(DISTANCE[key].name, distanceGoal(byNum, key)); continue; }
       const q = byNum.get(GG[key].q);
@@ -372,6 +387,7 @@
       stg: goals.stg.map(text => ({ text, target: t.stg })),
       ltg: goals.ltg.map(text => ({ text, target: t.ltg })),
       interventions: D.interventions.slice(), disciplines: D.disciplines.slice(),
+      classificationCodes: D.classificationCodes.slice(), disciplineCodes: D.disciplineCodes.map(c => c.slice()),
     };
   }
 
