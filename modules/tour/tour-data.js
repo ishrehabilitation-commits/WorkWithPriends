@@ -29,7 +29,7 @@
 (function (root) {
   'use strict';
 
-  const VERSION = 2;
+  const VERSION = 3;
 
   const STEPS = [
     {
@@ -65,6 +65,11 @@
       id: 'teamconf', since: 2, target: 'tab:teamconf', title: 'Team Conf',
       text: 'Checks the PT and OT evals you wrote: is <b>Team Conference Note</b> selected at the top, and do its ' +
         'Weekly Team Conference Note sections match the eval? <b>Open &amp; fix</b> walks you through each one. Nothing is saved for you.',
+    },
+    {
+      id: 'poc', since: 3, target: 'tab:poc', title: 'Plan of Care',
+      text: 'Checks everyone on the PT caseload for an open <b>Physical Therapy: Mobility Impairments</b> plan of care ' +
+        'with the PT eval\'s STG and LTG as its goals. Click a patient to copy the goals for WellSky. Nothing is written for you.',
     },
     {
       id: 'gear', since: 1, target: '.gear', wait: 'settingsOpen', title: 'Your settings',

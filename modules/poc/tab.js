@@ -1,0 +1,234 @@
+/*
+ * WorkWithPriends – Plan of Care tab (extension world). Read only.
+ * For each patient on the PT caseload at the header's facility (the same list
+ * as the Caseload tab), shows whether the PT plan of care is in WellSky:
+ *   PT eval      the newest PT eval (E79) and who wrote it
+ *   Plan of Care an open "Physical Therapy: Mobility Impairments" problem (HOHCPLNL)
+ *   Goals        how many of the eval's STG/LTG (Therapy Goals in question 7824)
+ *                are on that problem, and goals open past their target date
+ * Click a row to see the eval's goals, each marked on the plan or not, with a
+ * Copy button for pasting into WellSky's Plan of Care window. Nothing is written
+ * to WellSky. Rules are in poc-data.js. PT only for now.
+ */
+(() => {
+  const P = window.WWPPoc;
+  const CL = window.WWPCaseload;
+  const { getSession, getUserId, json, loadCensus } = window.WWPWellSky;
+  const DISC = 'PT';
+
+  WWP.addTab({ id: 'poc', label: 'Plan of Care', init });
+
+  function init(view, ctx) {
+    const { esc } = ctx;
+    const state = { busy: false, rows: [], facility: null, gen: 0, onlyNeeds: true, onlyMine: false, typePref: 'ltac', open: new Set(), userId: '' };
+    view.classList.add('poc');
+    view.innerHTML = `
+      <form class="controls">
+        <button type="submit" class="primary">Check PT plans of care</button>
+        <label>Patients <select name="typePref"><option value="ltac">LTAC</option><option value="irf">IRF</option><option value="both">Both</option></select></label>
+        <label class="disch"><input type="checkbox" name="onlyNeeds" checked> Only patients that need something</label>
+        <label class="disch"><input type="checkbox" name="onlyMine"> Only evals I wrote</label>
+        <span class="poc-who"></span>
+      </form>
+      <p class="status" role="status"></p>
+      <div class="view">
+        <table class="poc-list">
+          <thead><tr><th>Room</th><th>Patient</th><th>PT eval</th><th>Plan of Care</th><th>Goals on plan</th><th>Review</th></tr></thead>
+          <tbody><tr><td colspan="6" class="poc-empty">Press Check PT plans of care to look over everyone on the PT caseload.</td></tr></tbody>
+        </table>
+        <p class="poc-legend">Every patient with a PT eval needs an open <b>${esc(P.DISCIPLINES.PT.title)}</b> problem on the Plan of Care,
+          with the eval's goals (the STG and LTG under <b>Therapy Goals:</b> in Physical Therapy Diagnosis/Assessment) as its goals.
+          Click a row to see each goal and copy them for WellSky's Plan of Care window. Nothing is written to WellSky from here.</p>
+      </div>`;
+    const $ = s => view.querySelector(s);
+    const statusEl = $('.status');
+    const setStatus = (msg, err) => { statusEl.textContent = msg || ''; statusEl.classList.toggle('error', !!err); };
+    const mmdd = n => CL.mmdd(n);
+
+    function shown() {
+      return state.rows.filter(r => (!state.onlyNeeds || P.needsSomething(r.state))
+        && (!state.onlyMine || (r.evalInfo && r.evalInfo.note && String(r.evalInfo.note.byId).toUpperCase() === state.userId.toUpperCase())));
+    }
+
+    function planCell(r) {
+      if (r.planErr) return `<span class="poc-bad" title="${esc(r.planErr)}">Couldn't read</span>`;
+      if (!r.status) return r.loading ? '<span class="poc-muted">…</span>' : '';
+      const s = r.status;
+      if (!s.present) return '<span class="poc-bad">✗ Missing</span>';
+      const by = s.problems[0].by ? ` title="Added ${esc(mmdd(s.problems[0].start))} by ${esc(s.problems[0].by)}"` : '';
+      return `<span class="poc-ok"${by}>✓ Open ${esc(mmdd(s.problems[0].start))}</span>`;
+    }
+    function goalsCell(r) {
+      if (!r.evalInfo || !r.evalInfo.note) return '';
+      const g = r.evalInfo.goals;
+      if (r.evalErr) return `<span class="poc-bad" title="${esc(r.evalErr)}">Couldn't read eval</span>`;
+      if (!g) return r.loading ? '<span class="poc-muted">…</span>' : '';
+      if (g.error && !g.stg.length && !g.ltg.length) return `<span class="poc-warn" title="${esc(g.error)}">No goals in eval</span>`;
+      if (!r.status || !r.status.present) return `<span class="poc-muted">${g.stg.length} STG, ${g.ltg.length} LTG in eval</span>`;
+      const c = r.cmp;
+      const cls = c.onPlan === c.total ? 'poc-ok' : c.onPlan ? 'poc-warn' : 'poc-bad';
+      const extra = g.error ? ` <span class="poc-warn" title="${esc(g.error)}">!</span>` : '';
+      return `<span class="${cls}" title="Plan has ${r.status.goals.length} goal(s), ${r.status.openGoals} open">${c.onPlan} of ${c.total}</span>${extra}`;
+    }
+    function reviewCell(r) {
+      if (!r.evalInfo || !r.evalInfo.note) return r.loading ? '' : '<span class="poc-muted">No PT eval yet</span>';
+      const flags = r.status ? r.status.flags.filter(f => f.severity === 'review' || f.code === 'NO_GOALS') : [];
+      return flags.map(f => `<span class="${f.severity === 'missing' ? 'poc-bad' : 'poc-warn'}">${esc(f.msg)}</span>`).join('<br>');
+    }
+    function details(r) {
+      const g = r.evalInfo && r.evalInfo.goals;
+      const parts = [];
+      if (g && (g.stg.length || g.ltg.length)) {
+        const list = (label, items) => items.length ? `<div class="poc-glabel">${label}</div><ol>${items.map(x =>
+          `<li class="${x.onPlan ? 'on' : 'off'}">${x.onPlan ? '✓' : '✗'} ${esc(x.text)}</li>`).join('')}</ol>` : '';
+        const c = r.cmp || P.compareGoals(g, []);
+        parts.push(list('STG', c.stg) + list('LTG', c.ltg));
+        parts.push(`<button type="button" data-copy="${state.rows.indexOf(r)}" title="Copies the STG and LTG, numbered, to paste into WellSky">Copy goals</button>`);
+      }
+      if (g && g.error) parts.push(`<p class="poc-warn">${esc(g.error)}</p>`);
+      if (r.status && r.status.overdue.length) {
+        parts.push(`<div class="poc-glabel">Open past target</div><ul>${r.status.overdue.map(o =>
+          `<li>${esc(o.text)} <span class="poc-warn">(target ${esc(mmdd(o.target))}, ${o.daysOverdue}d)</span></li>`).join('')}</ul>`);
+      }
+      return parts.join('') || '<span class="poc-muted">Nothing more to show.</span>';
+    }
+
+    function render() {
+      const rows = shown();
+      ctx.setCount(state.rows.filter(r => P.needsSomething(r.state) && r.state !== 'noeval' && r.state !== 'unknown').length);
+      const tb = $('tbody');
+      if (!state.rows.length) {
+        tb.innerHTML = `<tr><td colspan="6" class="poc-empty">${state.busy ? 'Looking…' : state.loaded ? 'Nobody on the PT caseload here.' : 'Press Check PT plans of care to look over everyone on the PT caseload.'}</td></tr>`;
+        return;
+      }
+      if (!rows.length) { tb.innerHTML = '<tr><td colspan="6" class="poc-empty poc-good">✓ Every patient shown has a PT plan of care with the eval\'s goals.</td></tr>'; return; }
+      tb.innerHTML = rows.map(r => {
+        const i = state.rows.indexOf(r), n = r.evalInfo && r.evalInfo.note;
+        const ev = n ? `${esc(mmdd(n.date))} <span class="poc-muted">${esc(CL.writer(n))}</span>` : (r.loading ? '<span class="poc-muted">…</span>' : '<span class="poc-muted">None</span>');
+        const open = state.open.has(r.acct);
+        return `<tr class="poc-row${open ? ' open' : ''}" data-row="${i}">
+            <td>${esc(String(r.p.room || '').slice(-4))}</td><td>${esc(r.p.name)}</td><td>${ev}</td>
+            <td>${planCell(r)}</td><td>${goalsCell(r)}</td><td class="poc-review">${reviewCell(r)}</td></tr>`
+          + (open ? `<tr class="poc-detail"><td></td><td colspan="5">${details(r)}</td></tr>` : '');
+      }).join('');
+    }
+
+    function update(r) {
+      r.cmp = r.status && r.evalInfo && r.evalInfo.goals ? P.compareGoals(r.evalInfo.goals, r.status.goals) : null;
+      r.state = r.loading ? 'unknown' : P.rowState(r.evalInfo, r.status, r.cmp);
+    }
+
+    async function refresh() {
+      if (state.busy) return;
+      state.busy = true;
+      $('button[type=submit]').disabled = true;
+      const gen = ++state.gen;
+      const fac = ctx.facility();
+      Object.assign(state, { rows: [], facility: fac, loaded: false });
+      render();
+      try {
+        const { token } = await getSession();
+        const userId = state.userId = await getUserId();
+        $('.poc-who').textContent = userId;
+        const census = await loadCensus(fac, 1, setStatus);
+        if (gen !== state.gen) return;
+        const today = CL.ymd(new Date());
+        const patients = census.patients.filter(p => CL.onList(p, DISC) && CL.typeMatch(p, state.typePref));
+        state.rows = patients.map(p => ({ p, acct: p.acct, loading: true, evalInfo: null, status: null, state: 'unknown' }))
+          .sort((a, b) => String(a.p.room).localeCompare(String(b.p.room)));
+        render();
+        const stats = { failed: 0, err: '' };
+        const queue = state.rows.slice();
+        let done = 0;
+        await Promise.all(Array.from({ length: 4 }, async () => {
+          while (queue.length && gen === state.gen) {
+            const r = queue.shift();
+            setStatus(`Checking ${++done} of ${state.rows.length}…`);
+            const adm = Number(r.p.admitDate);
+            const from = adm >= 19000101 && adm <= today ? adm : CL.addDays(today, -120);
+            const base = { userId, token, facility: fac, account: r.acct };
+            const [notesRes, planRes] = await Promise.allSettled([
+              json('/Interactant/get/HOHNOTE', CL.buildNotesBody({ ...base, from, to: today })),
+              json('/Interactant/get/HOHCPLNL', P.buildPlanBody({ ...base, mrn: r.p.mrn })),
+            ]);
+            // The plan.
+            try {
+              if (planRes.status === 'rejected') throw planRes.reason;
+              if (!planRes.value.ok) throw new Error(`HTTP ${planRes.value.status}`);
+              r.status = P.planStatus(P.parsePlan(planRes.value.text), DISC, today);
+            } catch (e) {
+              r.planErr = String(e.message || e).slice(0, 160);
+              stats.failed++; stats.err = stats.err || r.planErr;
+            }
+            // The eval and its goals.
+            try {
+              if (notesRes.status === 'rejected') throw notesRes.reason;
+              if (!notesRes.value.ok) throw new Error(`HTTP ${notesRes.value.status}`);
+              const note = P.latestEval(CL.parseNotes(notesRes.value.text), DISC);
+              r.evalInfo = note ? { note, goals: null } : null;
+              if (note) {
+                const fr = await json('/Interactant/get/HXHFORM', CL.buildFormReadBody({ ...base, formCode: P.DISCIPLINES[DISC].evalForm, note }));
+                if (!fr.ok) throw new Error(`HTTP ${fr.status}`);
+                r.evalInfo.goals = P.evalGoals(fr.text);
+              }
+            } catch (e) {
+              r.evalErr = String(e.message || e).slice(0, 160);
+              if (!r.evalInfo) r.evalInfo = { note: r.p.PT && r.p.PT.evalDate ? { date: Number(r.p.PT.evalDate), byId: '', by: r.p.PT.evalBy || '' } : null, goals: null };
+              stats.failed++; stats.err = stats.err || r.evalErr;
+            }
+            r.loading = false;
+            update(r);
+            if (gen === state.gen) render();
+          }
+        }));
+        if (gen !== state.gen) return;
+        state.loaded = true;
+        const count = s => state.rows.filter(r => r.state === s).length;
+        const missing = count('missing'), partial = count('partial'), review = count('review');
+        setStatus(`${state.rows.length} on the PT caseload: ${missing} missing a plan or goals, ${partial} with eval goals not on the plan, ${review} to review, ${count('noeval')} not evaluated yet.`
+          + (stats.failed ? ` ${stats.failed} read(s) failed (${stats.err}).` : ''), !!stats.failed);
+      } catch (e) {
+        setStatus(e.message, true);
+      } finally {
+        state.busy = false;
+        $('button[type=submit]').disabled = false;
+        render();
+      }
+    }
+
+    async function copy(i) {
+      const r = state.rows[i];
+      const text = r && r.evalInfo && P.goalsText(r.evalInfo.goals);
+      if (!text) return;
+      try { await navigator.clipboard.writeText(text); ctx.toast(`${r.p.name}: goals copied.`); }
+      catch { ctx.toast("Couldn't copy to the clipboard.", true); }
+    }
+
+    (async () => {
+      try { const cl = await ctx.prefs.get('caseload'); if (cl && cl.typePref) state.typePref = cl.typePref; } catch { /* default */ }
+      const p = await ctx.prefs.get('poc').catch(() => null);
+      if (p) Object.assign(state, { onlyNeeds: p.onlyNeeds ?? true, onlyMine: !!p.onlyMine, typePref: p.typePref || state.typePref });
+      $('[name=typePref]').value = state.typePref;
+      $('[name=onlyNeeds]').checked = state.onlyNeeds;
+      $('[name=onlyMine]').checked = state.onlyMine;
+    })();
+    const savePrefs = () => ctx.prefs.set('poc', { onlyNeeds: state.onlyNeeds, onlyMine: state.onlyMine, typePref: state.typePref });
+
+    view.addEventListener('submit', e => { e.preventDefault(); refresh(); });
+    view.addEventListener('change', e => {
+      const t = e.target;
+      if (t.name === 'onlyNeeds') state.onlyNeeds = t.checked;
+      else if (t.name === 'onlyMine') state.onlyMine = t.checked;
+      else if (t.name === 'typePref') { state.typePref = t.value; savePrefs(); if (state.loaded) refresh(); return; }
+      else return;
+      savePrefs(); render();
+    });
+    view.addEventListener('click', e => {
+      const c = e.target.closest('[data-copy]');
+      if (c) { copy(+c.dataset.copy); return; }
+      const row = e.target.closest('[data-row]');
+      if (row) { const r = state.rows[+row.dataset.row]; if (state.open.has(r.acct)) state.open.delete(r.acct); else state.open.add(r.acct); render(); }
+    });
+    ctx.onFacilityChange(() => { state.gen++; Object.assign(state, { rows: [], loaded: false }); render(); setStatus(''); });
+  }
+})();

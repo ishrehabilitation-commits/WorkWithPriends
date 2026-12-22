@@ -179,6 +179,19 @@ picker in the header applies to every tab.
   Page events are `wwp:tc6:*` (bump with every `bridge.js` change). Tests:
   `node --test modules/teamconf/test/*.test.js`.
 
+- **Plan of Care** (`modules/poc/`, PT only for now, read only) checks
+  everyone on the PT caseload at the header's facility (the Caseload tab's list,
+  with its LTAC/IRF choice). For each patient it shows the newest PT eval (E79)
+  and who wrote it, whether the Plan of Care has an open **Physical Therapy:
+  Mobility Impairments** problem (HOHCPLNL, open items; matched by that text or
+  problem number 39001), and how many of the eval's goals are on it. The goals
+  are the STG and LTG under **Therapy Goals:** in question 7824 (Physical
+  Therapy Diagnosis/Assessment), read with HXHFORM R. Duplicate PT problems and
+  goals open past their target date are listed to review. Click a row for each
+  goal marked on the plan or not, and **Copy goals** for pasting into WellSky's
+  Plan of Care window. Nothing is written to WellSky. Tests:
+  `node --test modules/poc/test/*.test.js`.
+
 **Settings** (the gear in the header) are saved per WellSky user name in this
 browser: which tabs to show and your default facility (Shreveport unless you
 pick Bossier). Coworkers who share a computer keep their own. The Caseload
@@ -296,6 +309,8 @@ the helper in `updater/` and reloads the extension. To ship an update, bump
   `pt-eval-filler.js` (finds and sets E79 fields, never saves) and `guide.js`
   (Document Storage lookup, guided and quick fill); `irf-screen-extractor.js`
   (IRF Pre-admission Screen); `ocr.html`/`ocr.js` (offscreen OCR).
+- `modules/poc/`: `poc-data.js` (eval goals, Plan of Care status, goal
+  matching; pure, tested in Node) and `tab.js` (the Plan of Care tab).
 - `background.js`: session cookies, the update check, the toolbar button and
   the LTRAX sync.
 - `page-bridge.js`: reads the signed-in WellSky user ID for the minutes tab.
