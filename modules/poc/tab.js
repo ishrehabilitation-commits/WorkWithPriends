@@ -234,7 +234,7 @@
         update(r); render();
         if (r.status.present) { setStatus(`${r.p.name} already has a PT plan of care. Nothing was filled.`); return; }
         if (!await ensureBridge()) throw new Error("WellSky isn't answering the extension. Refresh the WellSky page (F5) and try again.");
-        const detail = { lv6: state.facility, account: r.acct, mrn: r.p.mrn || '', ...P.fillPlan(r.evalInfo.note.date, r.evalInfo.goals, DISC) };
+        const detail = { lv6: state.facility, account: r.acct, mrn: r.p.mrn || '', ...P.fillPlan(r.evalInfo.note.date, r.evalInfo.goals, DISC, CL.ymd(new Date())) };
         const done = new Promise(resolve => {
           const t = setTimeout(() => { document.removeEventListener(EV + 'filled', on); resolve({ ok: false, error: 'WellSky took too long. Check the Plan of Care window.' }); }, 180000);
           const on = e => { clearTimeout(t); document.removeEventListener(EV + 'filled', on); try { resolve(JSON.parse(e.detail)); } catch { resolve({ ok: false, error: 'No answer from WellSky.' }); } };
