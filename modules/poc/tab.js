@@ -1,32 +1,33 @@
 /*
  * WorkWithPriends – Plan of Care tab (extension world). Read only.
- * For each patient on the PT caseload at the header's facility (the same list
- * as the Caseload tab), shows whether the PT plan of care is in WellSky:
- *   PT eval      the newest PT eval (E79) and who wrote it
+ * For each patient on the PT or OT caseload at the header's facility (the same
+ * list as the Caseload tab), shows whether that discipline's plan of care is in
+ * WellSky. PT or OT defaults to the signed-in user's discipline (Jake, 12/22):
+ *   Eval         the newest eval (PT E79, OT E81) and who wrote it
  *   Plan of Care an open "Physical Therapy: Mobility Impairments" problem (HOHCPLNL)
  *   Goals        how many of the eval's STG/LTG (Therapy Goals in question 7824)
  *                are on that problem, and goals open past their target date
  * Click a row to see the eval's goals, each marked on the plan or not, with a
- * Copy button. When there's no PT problem yet, "Fill in WellSky" opens the chart's
+ * Copy button. When there's no problem yet, "Fill in WellSky" opens the chart's
  * Plan of Care and fills WellSky's own Add Problem window from the eval (problem,
  * goals, interventions; bridge.js), then stops: the therapist reviews and presses
- * Add. Nothing is saved from here. Rules are in poc-data.js. PT only for now.
+ * Add. Nothing is saved from here. Rules are in poc-data.js.
  */
 (() => {
   const P = window.WWPPoc;
   const CL = window.WWPCaseload;
   const { getSession, getUserId, json, loadCensus } = window.WWPWellSky;
-  const DISC = 'PT';
 
   WWP.addTab({ id: 'poc', label: 'Plan of Care', init });
 
   function init(view, ctx) {
     const { esc } = ctx;
-    const state = { busy: false, rows: [], facility: null, gen: 0, onlyNeeds: true, onlyMine: false, typePref: 'ltac', open: new Set(), userId: '' };
+    const state = { busy: false, rows: [], facility: null, gen: 0, onlyNeeds: true, onlyMine: false, typePref: 'ltac', disc: 'PT', open: new Set(), userId: '' };
     view.classList.add('poc');
     view.innerHTML = `
       <form class="controls">
-        <button type="submit" class="primary">Check PT plans of care</button>
+        <button type="submit" class="primary">Check plans of care</button>
+        <label>Discipline <select name="disc"><option value="PT">PT</option><option value="OT">OT</option></select></label>
         <label>Patients <select name="typePref"><option value="ltac">LTAC</option><option value="irf">IRF</option><option value="both">Both</option></select></label>
         <label class="disch"><input type="checkbox" name="onlyNeeds" checked> Only patients that need something</label>
         <label class="disch"><input type="checkbox" name="onlyMine"> Only evals I wrote</label>
@@ -35,15 +36,16 @@
       <p class="status" role="status"></p>
       <div class="view">
         <table class="poc-list">
-          <thead><tr><th>Room</th><th>Patient</th><th>PT eval</th><th>Plan of Care</th><th>Goals on plan</th><th>Review</th><th></th></tr></thead>
-          <tbody><tr><td colspan="7" class="poc-empty">Press Check PT plans of care to look over everyone on the PT caseload.</td></tr></tbody>
+          <thead><tr><th>Room</th><th>Patient</th><th class="poc-evalhd">PT eval</th><th>Plan of Care</th><th>Goals on plan</th><th>Review</th><th></th></tr></thead>
+          <tbody><tr><td colspan="7" class="poc-empty">Press Check plans of care to look over everyone on your caseload.</td></tr></tbody>
         </table>
-        <p class="poc-legend">Every patient with a PT eval needs an open <b>${esc(P.DISCIPLINES.PT.title)}</b> problem on the Plan of Care,
+        <p class="poc-legend">Every patient with a PT eval needs an open <b>${esc(P.DISCIPLINES.PT.title)}</b> problem on the Plan of Care
+          (OT: <b>${esc(P.DISCIPLINES.OT.title)}</b>),
           with goals built from the eval: sitting and standing balance (dynamic, else static: STG one step up, LTG two, up to G+), and each GG item
           below its Discharge Goal (LTG = the discharge goal, STG = one level above admission), with one gait and one wheelchair goal (the farthest).
-          Click a row to see each goal and copy them. <b>Fill in WellSky</b> (no PT problem yet) opens Plan of Care and fills WellSky's
+          Click a row to see each goal and copy them. <b>Fill in WellSky</b> (no problem yet) opens Plan of Care and fills WellSky's
           Add Problem window: the problem dated the eval, each STG (target +7 days) and LTG (target +30 days) reviewed with Patient, and the
-          PT interventions for PT and PTA. It stops there: check it and press <b>Add</b> yourself.</p>
+          interventions for the therapist and assistant. It stops there: check it and press <b>Add</b> yourself.</p>
       </div>`;
     const $ = s => view.querySelector(s);
     const statusEl = $('.status');
@@ -76,7 +78,7 @@
       return `<span class="${cls}" title="Plan has ${r.status.goals.length} goal(s), ${r.status.openGoals} open">${c.onPlan} of ${c.total}</span>${extra}`;
     }
     function reviewCell(r) {
-      if (!r.evalInfo || !r.evalInfo.note) return r.loading ? '' : '<span class="poc-muted">No PT eval yet</span>';
+      if (!r.evalInfo || !r.evalInfo.note) return r.loading ? '' : `<span class="poc-muted">No ${state.disc} eval yet</span>`;
       const flags = r.status ? r.status.flags.filter(f => f.severity === 'review' || f.code === 'NO_GOALS') : [];
       return flags.map(f => `<span class="${f.severity === 'missing' ? 'poc-bad' : 'poc-warn'}">${esc(f.msg)}</span>`).join('<br>');
     }
@@ -100,14 +102,15 @@
     }
 
     function render() {
+      const hd = view.querySelector('.poc-evalhd'); if (hd) hd.textContent = `${state.disc} eval`;
       const rows = shown();
       ctx.setCount(state.rows.filter(r => P.needsSomething(r.state) && r.state !== 'noeval' && r.state !== 'unknown').length);
       const tb = $('tbody');
       if (!state.rows.length) {
-        tb.innerHTML = `<tr><td colspan="7" class="poc-empty">${state.busy ? 'Looking…' : state.loaded ? 'Nobody on the PT caseload here.' : 'Press Check PT plans of care to look over everyone on the PT caseload.'}</td></tr>`;
+        tb.innerHTML = `<tr><td colspan="7" class="poc-empty">${state.busy ? 'Looking…' : state.loaded ? `Nobody on the ${state.disc} caseload here.` : 'Press Check plans of care to look over everyone on your caseload.'}</td></tr>`;
         return;
       }
-      if (!rows.length) { tb.innerHTML = '<tr><td colspan="7" class="poc-empty poc-good">✓ Every patient shown has a PT plan of care with the eval\'s goals.</td></tr>'; return; }
+      if (!rows.length) { tb.innerHTML = `<tr><td colspan="7" class="poc-empty poc-good">✓ Every patient shown has a ${state.disc} plan of care with the eval's goals.</td></tr>`; return; }
       tb.innerHTML = rows.map(r => {
         const i = state.rows.indexOf(r), n = r.evalInfo && r.evalInfo.note;
         const ev = n ? `${esc(mmdd(n.date))} <span class="poc-muted">${esc(CL.writer(n))}</span>` : (r.loading ? '<span class="poc-muted">…</span>' : '<span class="poc-muted">None</span>');
@@ -140,8 +143,9 @@
         const census = await loadCensus(fac, 1, setStatus);
         if (gen !== state.gen) return;
         const today = CL.ymd(new Date());
-        const patients = census.patients.filter(p => CL.onList(p, DISC) && CL.typeMatch(p, state.typePref));
-        state.rows = patients.map(p => ({ p, acct: p.acct, loading: true, evalInfo: null, status: null, state: 'unknown' }))
+        const disc = state.disc;
+        const patients = census.patients.filter(p => CL.onList(p, disc) && CL.typeMatch(p, state.typePref));
+        state.rows = patients.map(p => ({ p, acct: p.acct, disc, loading: true, evalInfo: null, status: null, state: 'unknown' }))
           .sort((a, b) => String(a.p.room).localeCompare(String(b.p.room)));
         render();
         const stats = { failed: 0, err: '' };
@@ -162,7 +166,7 @@
             try {
               if (planRes.status === 'rejected') throw planRes.reason;
               if (!planRes.value.ok) throw new Error(`HTTP ${planRes.value.status}`);
-              r.status = P.planStatus(P.parsePlan(planRes.value.text), DISC, today);
+              r.status = P.planStatus(P.parsePlan(planRes.value.text), disc, today);
             } catch (e) {
               r.planErr = String(e.message || e).slice(0, 160);
               stats.failed++; stats.err = stats.err || r.planErr;
@@ -171,16 +175,16 @@
             try {
               if (notesRes.status === 'rejected') throw notesRes.reason;
               if (!notesRes.value.ok) throw new Error(`HTTP ${notesRes.value.status}`);
-              const note = P.latestEval(CL.parseNotes(notesRes.value.text), DISC);
+              const note = P.latestEval(CL.parseNotes(notesRes.value.text), disc);
               r.evalInfo = note ? { note, goals: null } : null;
               if (note) {
-                const fr = await json('/Interactant/get/HXHFORM', CL.buildFormReadBody({ ...base, formCode: P.DISCIPLINES[DISC].evalForm, note }));
+                const fr = await json('/Interactant/get/HXHFORM', CL.buildFormReadBody({ ...base, formCode: P.DISCIPLINES[disc].evalForm, note }));
                 if (!fr.ok) throw new Error(`HTTP ${fr.status}`);
-                r.evalInfo.goals = P.buildGoals(fr.text, DISC);
+                r.evalInfo.goals = P.buildGoals(fr.text, disc);
               }
             } catch (e) {
               r.evalErr = String(e.message || e).slice(0, 160);
-              if (!r.evalInfo) r.evalInfo = { note: r.p.PT && r.p.PT.evalDate ? { date: Number(r.p.PT.evalDate), byId: '', by: r.p.PT.evalBy || '' } : null, goals: null };
+              if (!r.evalInfo) r.evalInfo = { note: r.p[disc] && r.p[disc].evalDate ? { date: Number(r.p[disc].evalDate), byId: '', by: r.p[disc].evalBy || '' } : null, goals: null };
               stats.failed++; stats.err = stats.err || r.evalErr;
             }
             r.loading = false;
@@ -192,7 +196,7 @@
         state.loaded = true;
         const count = s => state.rows.filter(r => r.state === s).length;
         const missing = count('missing'), partial = count('partial'), review = count('review');
-        setStatus(`${state.rows.length} on the PT caseload: ${missing} missing a plan or goals, ${partial} with eval goals not on the plan, ${review} to review, ${count('noeval')} not evaluated yet.`
+        setStatus(`${state.rows.length} on the ${disc} caseload: ${missing} missing a plan or goals, ${partial} with eval goals not on the plan, ${review} to review, ${count('noeval')} not evaluated yet.`
           + (stats.failed ? ` ${stats.failed} read(s) failed (${stats.err}).` : ''), !!stats.failed);
       } catch (e) {
         setStatus(e.message, true);
@@ -204,7 +208,7 @@
     }
 
     // ---------- fill WellSky's Add Problem window (bridge.js, page world) ----------
-    const EV = 'wwp:poc1:';
+    const EV = 'wwp:poc2:';
     const ping = (ms = 500) => new Promise(resolve => {
       const on = () => { clearTimeout(t); document.removeEventListener(EV + 'pong', on); resolve(true); };
       const t = setTimeout(() => { document.removeEventListener(EV + 'pong', on); resolve(false); }, ms);
@@ -230,11 +234,11 @@
         const { token } = await getSession();
         const res = await json('/Interactant/get/HOHCPLNL', P.buildPlanBody({ userId: state.userId, token, facility: state.facility, account: r.acct, mrn: r.p.mrn }));
         if (!res.ok) throw new Error(`Couldn't check the Plan of Care (HTTP ${res.status}).`);
-        r.status = P.planStatus(P.parsePlan(res.text), DISC, CL.ymd(new Date()));
+        r.status = P.planStatus(P.parsePlan(res.text), r.disc, CL.ymd(new Date()));
         update(r); render();
-        if (r.status.present) { setStatus(`${r.p.name} already has a PT plan of care. Nothing was filled.`); return; }
+        if (r.status.present) { setStatus(`${r.p.name} already has a ${r.disc} plan of care. Nothing was filled.`); return; }
         if (!await ensureBridge()) throw new Error("WellSky isn't answering the extension. Refresh the WellSky page (F5) and try again.");
-        const detail = { lv6: state.facility, account: r.acct, mrn: r.p.mrn || '', ...P.fillPlan(r.evalInfo.note.date, r.evalInfo.goals, DISC, CL.ymd(new Date())) };
+        const detail = { lv6: state.facility, account: r.acct, mrn: r.p.mrn || '', ...P.fillPlan(r.evalInfo.note.date, r.evalInfo.goals, r.disc, CL.ymd(new Date())) };
         const done = new Promise(resolve => {
           const t = setTimeout(() => { document.removeEventListener(EV + 'filled', on); resolve({ ok: false, error: 'WellSky took too long. Check the Plan of Care window.' }); }, 180000);
           const on = e => { clearTimeout(t); document.removeEventListener(EV + 'filled', on); try { resolve(JSON.parse(e.detail)); } catch { resolve({ ok: false, error: 'No answer from WellSky.' }); } };
@@ -262,6 +266,14 @@
       try { const cl = await ctx.prefs.get('caseload'); if (cl && cl.typePref) state.typePref = cl.typePref; } catch { /* default */ }
       const p = await ctx.prefs.get('poc').catch(() => null);
       if (p) Object.assign(state, { onlyNeeds: p.onlyNeeds ?? true, onlyMine: !!p.onlyMine, typePref: p.typePref || state.typePref });
+      // PT or OT: the signed-in user's discipline (PTA -> PT, COTA -> OT), else the Caseload tab's choice.
+      try {
+        const u = await ctx.user(), cl = await ctx.prefs.get('caseload');
+        const list = CL.listFor(CL.disciplineFromText(u && u.bppid) || CL.disciplineFromText(u && u.userClass) || (cl && cl.disc) || '');
+        if (list === 'PT' || list === 'OT') state.disc = list;
+      } catch { /* PT */ }
+      $('[name=disc]').value = state.disc;
+      render();
       $('[name=typePref]').value = state.typePref;
       $('[name=onlyNeeds]').checked = state.onlyNeeds;
       $('[name=onlyMine]').checked = state.onlyMine;
@@ -273,6 +285,7 @@
       const t = e.target;
       if (t.name === 'onlyNeeds') state.onlyNeeds = t.checked;
       else if (t.name === 'onlyMine') state.onlyMine = t.checked;
+      else if (t.name === 'disc') { state.disc = t.value; state.gen++; Object.assign(state, { rows: [], loaded: false }); setStatus(''); render(); return; }
       else if (t.name === 'typePref') { state.typePref = t.value; savePrefs(); if (state.loaded) refresh(); return; }
       else return;
       savePrefs(); render();

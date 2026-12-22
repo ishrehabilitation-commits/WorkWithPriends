@@ -234,10 +234,27 @@ test('gait: one STG and one LTG at different distances', () => {
   assert.match(short.ltg[0], /walk at least 50 feet and make two turns with SUPERVISION/);
 });
 
-test('OT builds from its ADL items only', () => {
-  const g = P.buildGoals(evalForm({ gg: { eating: ['05', '06'], chair: ['02', '05'] } }), 'OT');
-  assert.deepEqual(g.stg, ['Patient will use suitable utensils to bring food and/or liquid to the mouth and swallow food and/or liquid once the meal is placed/setup with MODIFIED INDEPENDENT.']);
-  assert.deepEqual(g.ltg, ['Patient will use suitable utensils to bring food and/or liquid to the mouth and swallow food and/or liquid once the meal is placed/setup with INDEPENDENT.']);
+test('OT builds from its ADL items only, with its own reasons', () => {
+  const g = P.buildGoals(evalForm({ sitDyn: 'F', gg: { eating: ['05', '06'], washUB: ['03', '05'], chair: ['02', '05'] } }), 'OT');
+  assert.deepEqual(g.stg, [
+    'Patient will demonstrate sitting-dynamic balance of FAIR(+) to perform sitting tasks with increased safety and independence.',
+    'Patient will use suitable utensils to bring food and/or liquid to the mouth and swallow food and/or liquid once the meal is placed/setup with MODIFIED INDEPENDENT to perform feeding with increased independence.',
+    'Patient will wash, rinse, and dry the face, hands, chest, and arms while sitting in a chair or bed with MIN Assist to perform bathing with increased independence.']);
+  assert.deepEqual(g.ltg, [
+    'Patient will demonstrate sitting-dynamic balance of GOOD(-) to perform sitting tasks with increased safety and independence.',
+    'Patient will use suitable utensils to bring food and/or liquid to the mouth and swallow food and/or liquid once the meal is placed/setup with INDEPENDENT to perform feeding with increased independence.',
+    'Patient will wash, rinse, and dry the face, hands, chest, and arms while sitting in a chair or bed with SETUP to perform bathing with increased independence.']);
+});
+
+test('the OT fill uses its own problem, classification and disciplines', () => {
+  const f = P.fillPlan(20261222, { stg: ['a'], ltg: ['b'] }, 'OT', 20261222);
+  assert.equal(f.problem, 'Occupational Therapy: ADL Impairments');
+  assert.equal(f.classification, 'Occupational Therapy');
+  assert.deepEqual(f.disciplines, ['Occupational Therapist', 'Occupational Therapist Assistant']);
+  assert.deepEqual(f.disciplineCodes, [['OT'], ['COTA', 'OTA']]);
+  const s = P.planStatus(P.parsePlan(JSON.stringify({ PROBINFO: [{ PROBSEQN: '1', PROBLEMTEXT: 'Occupational Therapy: ADL Impairments', PROBTYPE: 'P', PROBSTAT: 'O' }], GOALINFO: [] })), 'OT', '20261222');
+  assert.equal(s.present, true);
+  assert.equal(P.planStatus(P.parsePlan(plan()), 'OT', '20261222').present, false);
 });
 
 test('target dates are never today or earlier', () => {

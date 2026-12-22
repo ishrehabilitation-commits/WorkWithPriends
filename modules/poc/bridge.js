@@ -4,26 +4,29 @@
  * Jake does it by hand (12/22), and stops before Add so the therapist reviews it:
  *   1. Open the chart on Plan of Care (the chart's Plan of Care tab, else Clinical
  *      Documentation > Plan of Care).
- *   2. Problems > Add Free Form. Problem "Physical Therapy: Mobility Impairments",
- *      Effective Date = eval date, Classification "Physical Therapy".
+ *   2. Problems > Add Free Form. Problem (PT "Physical Therapy: Mobility Impairments", OT
+ *      "Occupational Therapy: ADL Impairments"), Effective Date = eval date, Classification.
  *   3. Outcomes/Goals > Add Free Form for each STG (target eval + 7 days) and LTG (target
  *      eval + 30 days): Outcome/Goal text, Effective Date, Target Date, Reviewed With
  *      "Patient", Save.
- *   4. Interventions > Add Free Form for each PT intervention: text, Effective Date,
- *      Responsible Disciplines 1 Physical Therapist, 2 Physical Therapist Assistant, Save.
+ *   4. Interventions > Add Free Form for each intervention: text, Effective Date,
+ *      Responsible Disciplines 1 therapist, 2 assistant, Save.
  *   5. Stop. The Add Problem window's Add is never pressed here.
  * The goal and intervention Saves only add rows to the open Add Problem window; nothing
  * reaches the chart until the therapist presses Add (that is the HOHCPLN call).
- * Events are "wwp:poc1:*" (bump the number whenever this file changes):
- *   wwp:poc1:ping -> wwp:poc1:pong
- *   wwp:poc1:fill {lv6, account, mrn, problem, classification, effective, stg:[{text,target}], ltg:[…],
- *                  interventions:[text], disciplines:[name, name], reviewedWith}
- *     -> wwp:poc1:status {msg, err} …, wwp:poc1:filled {ok, error, message}
+ * Events are "wwp:poc2:*" (bump the number whenever this file changes; poc1 was PT only):
+ *   wwp:poc2:ping -> wwp:poc2:pong
+ *   wwp:poc2:fill {lv6, account, mrn, problem, classification, classificationCodes, effective,
+ *                  stg:[{text,target}], ltg:[…], interventions:[text], disciplines:[name, name],
+ *                  disciplineCodes:[[code…], [code…]], reviewedWith}
+ *     -> wwp:poc2:status {msg, err} …, wwp:poc2:filled {ok, error, message}
+ *   PT: Physical Therapy / Physical Therapist + Assistant; OT: Occupational Therapy /
+ *   Occupational Therapist + Assistant (poc-data.js DISCIPLINES).
  */
 (() => {
-  if (window.__wwpPocBridge1) return;
-  window.__wwpPocBridge1 = true;
-  const V = 'wwp:poc1:';
+  if (window.__wwpPocBridge2) return;
+  window.__wwpPocBridge2 = true;
+  const V = 'wwp:poc2:';
   const send = (type, detail) => document.dispatchEvent(new CustomEvent(type, { detail: JSON.stringify(detail) }));
   const read = e => { try { return JSON.parse(e.detail); } catch (err) { return {}; } };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -142,6 +145,8 @@
     c.fireEvent('select', c, rec); c.fireEvent('change', c, c.getValue());
     return c;
   }
+  // An exact, case-blind match for a lookup record's text.
+  const exact = t => new RegExp('^' + String(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i');
   const saveBtn = win => win.query('button').find(b => shown(b) && !b.isDisabled() && (/^save$/i.test(text(b)) || (b.isXType && b.isXType('HCSsavebutton'))));
 
   // Open an editor from a section's Add Free Form, fill it, press Save and wait for it to close.
@@ -174,7 +179,7 @@
     await waitFor(() => fieldIn(win, 'textarea', /^problem/i), 5000);
     setText(win, /^problem/i, p.problem);
     setDate(win, /^effective/i, p.effective);
-    await setLookup(win, /^classification/i, /^physical therapy$/i, ['PT'], p.classification);
+    await setLookup(win, /^classification/i, exact(p.classification), p.classificationCodes || [], p.classification);
 
     const goals = [...p.stg.map(g => ({ ...g, kind: 'STG' })), ...p.ltg.map(g => ({ ...g, kind: 'LTG' }))];
     let n = 0;
@@ -193,8 +198,9 @@
       await addRow(win, /^interventions$/i, 'planofcare-interventioneditorwindow', 'Maintain Intervention', async iw => {
         setText(iw, /^intervention/i, iv);
         setDate(iw, /^effective/i, p.effective);
-        await setLookup(iw, /^1:?$/, /^physical therapist$/i, ['PT'], p.disciplines[0]);
-        await setLookup(iw, /^2:?$/, /^physical therapist assistant$/i, ['PTA'], p.disciplines[1]);
+        const codes = p.disciplineCodes || [[], []];
+        await setLookup(iw, /^1:?$/, exact(p.disciplines[0]), codes[0] || [], p.disciplines[0]);
+        await setLookup(iw, /^2:?$/, exact(p.disciplines[1]), codes[1] || [], p.disciplines[1]);
       });
     }
     // Point at Add; never press it.
