@@ -491,6 +491,8 @@ td.tot { font-weight: 600; border-left: 1px solid var(--line); }
 .poc .poc-detail ol, .poc .poc-detail ul { margin: 2px 0 6px 18px; padding: 0; }
 .poc .poc-detail li.on { color: var(--met); }
 .poc .poc-detail li.off { color: var(--short); }
+.poc .poc-detail li.poc-pick { list-style: none; margin-left: -16px; }
+.poc .poc-detail li.poc-pick input { margin: 0 4px 0 0; vertical-align: -2px; }
 .poc .poc-glabel { font-weight: 700; font-size: 11px; margin-top: 4px; }
 .poc .poc-detail button { padding: 2px 8px; border: 1px solid #b9c6d3; border-radius: 3px; background: #fff; font-size: 11px; cursor: pointer; }
 .poc .poc-empty { padding: 14px 6px; color: var(--muted); white-space: normal; }
