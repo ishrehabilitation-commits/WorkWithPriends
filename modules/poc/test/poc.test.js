@@ -302,3 +302,19 @@ test('wheelchair already independent at its farthest distance: no goal', () => {
   const g = P.buildGoals(evalForm({ gg: { wheel50: ['06', '06'], wheel150: ['06', '06'] } }));
   assert.ok(!g.ltg.some(t => /wheel/.test(t)));
 });
+
+test('weekly review: Monday to Sunday, only the signed-in user counts', () => {
+  assert.equal(P.weekStart('20261222'), 20261221); // Tuesday -> Monday
+  assert.equal(P.weekStart('20261227'), 20261221); // Sunday -> the Monday before
+  assert.equal(P.weekStart('20261221'), 20261221);
+  const rv = P.parseReviews(JSON.stringify({ RVWDATA: [
+    { RVWUSER: 'Nurse, Test', RVWDATE: '20261222', SHIFT: 'Night', CREDENTIALS: 'RN' },
+    { RVWUSER: 'Therapist, Test', RVWDATE: '20261215', SHIFT: 'Day', CREDENTIALS: '' }], RTRNCD: '', RVWCOUNT: '2' }));
+  assert.equal(rv.length, 2);
+  const w = P.reviewWeek(rv, ['Test Therapist'], '20261222');
+  assert.equal(w.done, null);
+  assert.equal(w.last.date, 20261215);
+  assert.equal(P.reviewWeek(rv, ['NURSE, TEST'], '20261222').done.date, 20261222);
+  const body = JSON.parse(P.buildReviewsBody({ userId: 'U', token: 't', facility: 204, account: 5, from: 20261221, to: 20261222 }));
+  assert.deepEqual(body.data, { USERID: 'U', PASSWD: 't', REQLV6: 204, REQACC: 5, REQFROMDATE: '20261221', REQTODATE: '20261222', REQOPTION: 'R' });
+});

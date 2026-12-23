@@ -444,10 +444,38 @@
   }
   const needsSomething = s => s !== 'ok';
 
+  /* ---------- weekly review (Jake, 12/22) ---------- */
+  // Each plan of care is reviewed once a week, Monday to Sunday, by the therapist: Plan of Care >
+  // Review > Review Plan of Care > Yes (that sends HOHPDCPI REQOPTION V). HOHPDCPI REQOPTION R lists
+  // the reviews: RVWDATA [{ RVWUSER "Last, First", RVWDATE, SHIFT, CREDENTIALS }]. Nurses review too,
+  // so only the signed-in user's own review counts.
+  const toD = n => { n = String(n); return new Date(+n.slice(0, 4), +n.slice(4, 6) - 1, +n.slice(6, 8)); };
+  const ymdOf = d => d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+  const weekStart = n => { const d = toD(n); d.setDate(d.getDate() - (d.getDay() + 6) % 7); return ymdOf(d); };
+  function buildReviewsBody({ userId, token, facility, account, from, to }) {
+    return JSON.stringify({ name: 'HOHPDCPI', timeout: 90000, data: {
+      USERID: userId, PASSWD: token, REQLV6: Number(facility), REQACC: Number(account),
+      REQFROMDATE: String(from), REQTODATE: String(to), REQOPTION: 'R' } });
+  }
+  function parseReviews(text) {
+    let o; try { o = typeof text === 'string' ? JSON.parse(text) : text; } catch { return []; }
+    return asArray(o && o.RVWDATA).map(r => ({ by: clean(r.RVWUSER), date: Number(r.RVWDATE) || 0, shift: clean(r.SHIFT), cred: clean(r.CREDENTIALS) }))
+      .filter(r => r.date).sort((a, b) => b.date - a.date);
+  }
+  // "Kelley, Jacob" matches "Jacob Kelley" or "KELLEY, JACOB": the same words in any order.
+  const nameWords = n => clean(n).toLowerCase().split(/[^a-z']+/).filter(Boolean).sort().join(' ');
+  const sameName = (a, b) => !!nameWords(a) && nameWords(a) === nameWords(b);
+  // -> { done: review | null, last: the user's newest review | null, weekStart, known: a name to match was given }
+  function reviewWeek(reviews, names, today) {
+    const from = weekStart(today), mine = (reviews || []).filter(r => (names || []).some(n => sameName(n, r.by)));
+    return { done: mine.find(r => r.date >= from && r.date <= Number(today)) || null, last: mine[0] || null, weekStart: from, known: !!(names && names.length) };
+  }
+
   const api = { DISCIPLINES, QUESTION_NUMBER, fixSparse, noteItems, assessmentText, extractGoals, evalGoals, latestEval,
     GG, GOAL_ITEMS, LEVELS, BALANCE_SCALE, balanceText, evalQuestions, ggLevel, ggGoal, distanceGoal, balanceGoal, buildGoals, targets,
     buildPlanBody, parsePlan, planStatus, compareGoals, goalsText, rowState, needsSomething, same,
-    stgTarget, ltgTarget, canFill, fillPlan };
+    stgTarget, ltgTarget, canFill, fillPlan,
+    weekStart, buildReviewsBody, parseReviews, sameName, reviewWeek };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WWPPoc = api;
 })(typeof self !== 'undefined' ? self : this);

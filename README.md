@@ -220,7 +220,11 @@ picker in the header applies to every tab.
   each patient shown that needs it, in room order. A bar over WellSky names the
   patient. Once you press Add and the plan shows up, it closes that chart and
   opens the next. Closing without Add, or **Skip patient**, leaves the chart open
-  and moves on; **Stop** ends the run. Page events are `wwp:poc3:*` (bump with
+  and moves on; **Stop** ends the run. Plans are reviewed weekly (Monday to Sunday): the Plan of Care
+  column shows *Reviewed MM/DD* or *Review due* from HOHPDCPI (REQOPTION R; only
+  your own review counts, matched by your "Last, First" name). **Review all**
+  opens each due plan, presses Review > Review Plan of Care > Yes (WellSky sends
+  HOHPDCPI V), checks the review is there and closes the chart. Page events are `wwp:poc4:*` (bump with
   every `bridge.js` change). Tests:
   `node --test modules/poc/test/*.test.js`.
 
