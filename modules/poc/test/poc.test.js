@@ -252,6 +252,8 @@ test('the OT fill uses its own problem, classification and disciplines', () => {
   assert.equal(f.classification, 'Occupational Therapy');
   assert.deepEqual(f.disciplines, ['Occupational Therapist', 'Occupational Therapist Assistant']);
   assert.deepEqual(f.disciplineCodes, [['OT'], ['COTA', 'OTA']]);
+  assert.deepEqual(f.interventions, ['Therapeutic Exercise', 'Therapeutic Activity', 'Neuromuscular Re-education',
+    'Manual Therapy', 'Group Therapy', 'Modalities', 'ADL Training', 'Patient/Family Education', 'Therapeutic Procedure']);
   const s = P.planStatus(P.parsePlan(JSON.stringify({ PROBINFO: [{ PROBSEQN: '1', PROBLEMTEXT: 'Occupational Therapy: ADL Impairments', PROBTYPE: 'P', PROBSTAT: 'O' }], GOALINFO: [] })), 'OT', '20261222');
   assert.equal(s.present, true);
   assert.equal(P.planStatus(P.parsePlan(plan()), 'OT', '20261222').present, false);

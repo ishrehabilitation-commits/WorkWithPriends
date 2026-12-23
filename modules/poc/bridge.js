@@ -14,19 +14,25 @@
  *   5. Stop. The Add Problem window's Add is never pressed here.
  * The goal and intervention Saves only add rows to the open Add Problem window; nothing
  * reaches the chart until the therapist presses Add (that is the HOHCPLN call).
- * Events are "wwp:poc2:*" (bump the number whenever this file changes; poc1 was PT only):
- *   wwp:poc2:ping -> wwp:poc2:pong
- *   wwp:poc2:fill {lv6, account, mrn, problem, classification, classificationCodes, effective,
+ * Events are "wwp:poc3:*" (bump the number whenever this file changes; poc3 adds the run):
+ *   wwp:poc3:ping -> wwp:poc3:pong
+ *   wwp:poc3:fill {lv6, account, mrn, problem, classification, classificationCodes, effective,
  *                  stg:[{text,target}], ltg:[…], interventions:[text], disciplines:[name, name],
  *                  disciplineCodes:[[code…], [code…]], reviewedWith}
- *     -> wwp:poc2:status {msg, err} …, wwp:poc2:filled {ok, error, message}
+ *     -> wwp:poc3:status {msg, err} …, wwp:poc3:filled {ok, error, message}
+ *   wwp:poc3:wait {account, label, error} -> wwp:poc3:waited {result: 'closed'|'skip'|'stop'}
+ *     For "Fill all" (Jake, 12/22): shows a bar over WellSky ("press Add", Skip, Stop) and
+ *     answers once the Add Problem window filled for that account closes (Add or Cancel; the
+ *     tab tells which from the plan) or a button is pressed.
+ *   wwp:poc3:stopWait -> the bar answers 'stop'
+ *   wwp:poc3:closeChart {lv6, account, mrn} -> wwp:poc3:closed {ok}
  *   PT: Physical Therapy / Physical Therapist + Assistant; OT: Occupational Therapy /
  *   Occupational Therapist + Assistant (poc-data.js DISCIPLINES).
  */
 (() => {
-  if (window.__wwpPocBridge2) return;
-  window.__wwpPocBridge2 = true;
-  const V = 'wwp:poc2:';
+  if (window.__wwpPocBridge3) return;
+  window.__wwpPocBridge3 = true;
+  const V = 'wwp:poc3:';
   const send = (type, detail) => document.dispatchEvent(new CustomEvent(type, { detail: JSON.stringify(detail) }));
   const read = e => { try { return JSON.parse(e.detail); } catch (err) { return {}; } };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -169,13 +175,16 @@
 
   /* ---------- the fill ---------- */
   let busy = false;
+  const filled = new Map(); // account -> the Add Problem window filled for it
   async function fill(p) {
+    filled.delete(String(p.account));
     const { add } = await openPlan(p.lv6, p.account, p.mrn);
     status('Problems > Add Free Form…');
     const before = new Set(windows('planofcare-problemeditorwindow').map(w => w.id));
     click(add);
     const win = await waitFor(() => windows('planofcare-problemeditorwindow').find(w => !before.has(w.id)), 10000);
     if (!win) throw new Error("The Add Problem window didn't open.");
+    filled.set(String(p.account), win);
     await waitFor(() => fieldIn(win, 'textarea', /^problem/i), 5000);
     setText(win, /^problem/i, p.problem);
     setDate(win, /^effective/i, p.effective);
@@ -211,6 +220,47 @@
     return `${goals.length} goal(s) and ${p.interventions.length} intervention(s) are filled in. Review them, then press Add.`;
   }
 
+  /* ---------- Fill all: wait for the therapist, then close the chart ---------- */
+  let bar = null, barAnswer = null;
+  function showBar(label, error) {
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'wwp-poc-run';
+      bar.style.cssText = 'position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:2147483000;background:#1f2d4d;color:#fff;' +
+        'font:13px/1.35 Segoe UI,Arial,sans-serif;padding:8px 12px;border-radius:6px;box-shadow:0 2px 10px rgba(0,0,0,.35);display:flex;gap:10px;align-items:center;max-width:80vw';
+      bar.innerHTML = '<span class="msg"></span><button type="button" data-a="skip">Skip patient</button><button type="button" data-a="stop">Stop</button>';
+      bar.querySelectorAll('button').forEach(b => { b.style.cssText = 'font:inherit;padding:3px 10px;border:0;border-radius:4px;cursor:pointer;background:#e8ecf3;color:#1f2d4d'; });
+      bar.addEventListener('click', e => { const a = e.target.closest('[data-a]'); if (a && barAnswer) barAnswer(a.dataset.a); });
+      document.body.appendChild(bar);
+    }
+    bar.querySelector('.msg').textContent = label;
+    bar.style.background = error ? '#8a1f1f' : '#1f2d4d';
+    bar.style.display = 'flex';
+  }
+  const hideBar = () => { if (bar) bar.style.display = 'none'; barAnswer = null; };
+  async function waitForTherapist(p) {
+    const win = filled.get(String(p.account));
+    showBar(p.label || 'Review the Plan of Care, then press Add.', !!p.error);
+    const gone = () => !win || win.isDestroyed || !win.isVisible();
+    return new Promise(resolve => {
+      let t = null;
+      const finish = result => { clearInterval(t); hideBar(); filled.delete(String(p.account)); resolve(result); };
+      barAnswer = finish;
+      // With no window (the fill failed before it opened) only the buttons answer.
+      if (win) t = setInterval(() => { if (gone()) finish('closed'); }, 400);
+    });
+  }
+  function closeChart(p) {
+    const tp = HCS.viewport.down('#mainTabPanel');
+    const chart = tp && tp.items.findBy(t => t.itemId === `Emr_${p.lv6}_${p.account}_${p.mrn}` || String(t.itemId || '').startsWith(`Emr_${p.lv6}_${p.account}_`));
+    if (!chart) return false;
+    if (chart.tab && chart.tab.onCloseClick) chart.tab.onCloseClick(); else if (chart.close) chart.close(); else tp.remove(chart);
+    return true;
+  }
+
+  document.addEventListener(V + 'wait', async e => send(V + 'waited', { result: await waitForTherapist(read(e)) }));
+  document.addEventListener(V + 'stopWait', () => { if (barAnswer) barAnswer('stop'); });
+  document.addEventListener(V + 'closeChart', e => { let ok = false; try { ok = closeChart(read(e)); } catch (err) { /* left open */ } send(V + 'closed', { ok }); });
   document.addEventListener(V + 'ping', () => send(V + 'pong', {}));
   document.addEventListener(V + 'fill', async e => {
     if (busy) return send(V + 'filled', { ok: false, error: 'A Plan of Care fill is already running.' });
