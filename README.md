@@ -186,8 +186,10 @@ picker in the header applies to every tab.
   Mobility Impairments** problem (HOHCPLNL, open items; matched by that text or
   problem number 39001), and how many of the eval's goals are on it. The goals
   are built from the eval's answers (HXHFORM R): sitting and standing balance
-  (dynamic when scored, else static; STG one step up, LTG two, capped at G+,
-  written like FAIR(-)), and each GG item below its Discharge Goal, in assist
+  (dynamic when scored, else static; STG one step up, LTG four, capped at G+,
+  written like FAIR(-)), activity tolerance from the free-text Endurance box
+  (PT 7808 / OT 7844: Trace, Poor(-) … Normal or T/P/F/G/N with +/-; STG one
+  step up, LTG four, capped at NORMAL), and each GG item below its Discharge Goal, in assist
   levels (DEPENDENT, MAX, MOD, MIN Assist, CGA, SBA, SUPERVISION, SETUP,
   MODIFIED INDEPENDENT, INDEPENDENT): an admission score starts at its lowest
   level, the STG is one level up (MAX Assist when admission is 88), and the LTG
@@ -210,7 +212,7 @@ picker in the header applies to every tab.
   problem yet, **Fill in WellSky** checks the plan again, opens the chart on
   Plan of Care (its tab, or Clinical Documentation > Plan of Care) and fills
   WellSky's own Add Problem window (`bridge.js`): the problem dated the eval,
-  Classification Physical Therapy, each STG (target +7 days) and LTG (target +30
+  Classification Physical Therapy, each STG (IRF patients only; target +7 days) and LTG (target +30
   days) reviewed with Patient, and Therapeutic Exercise,
   Therapeutic Activity, Neuromuscular Re-education, Gait Training (only with a
   walking goal), Manual

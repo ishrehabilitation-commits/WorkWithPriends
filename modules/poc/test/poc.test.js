@@ -167,7 +167,7 @@ const GGO = ['01. Dependent or 2+ Helpers', '02. Substantial/maximal assistance'
 const q = (cat, n, desc, opts, pick) => ({ Type: 'Question', Desc: desc + ' ', QuestionNumber: n, RespCount: opts.length,
   Response: { Desc: opts, Code: opts.map((_, i) => `EMRQ${String(cat).padStart(4, '0')}${String(n).padStart(7, '0')}${String(i + 1).padStart(3, '0')}`),
     Checked: opts.map(o => o === pick), Text: opts.map(() => '') } });
-function evalForm({ sitDyn, sitStat, standDyn, standStat, gg = {} }) {
+function evalForm({ sitDyn, sitStat, standDyn, standStat, gg = {}, endurance }) {
   const items = [{ Type: 'Category', Desc: 'PT Current Functional Mobility - Admission Performance/Discharge Goals' }];
   for (const [key, [adm, goal]] of Object.entries(gg)) {
     const it = P.GG[key];
@@ -178,19 +178,21 @@ function evalForm({ sitDyn, sitStat, standDyn, standStat, gg = {} }) {
   const pick = c => BAL.find(o => o.startsWith(`(${c})`)) || '';
   items.push(q(731, 7809, 'Sitting-Static:', BAL, pick(sitStat)), q(731, 7810, 'Sitting-Dynamic:', BAL, pick(sitDyn)),
     q(731, 7811, 'Standing-Static:', BAL, pick(standStat)), q(731, 7812, 'Standing-Dynamic:', BAL, pick(standDyn)));
+  if (endurance != null) items.push({ Type: 'Category', Desc: 'Posture/Tone/Endurance' }, { Type: 'Question', Desc: 'Endurance: ', QuestionNumber: 7808, RespCount: 1,
+    Response: { Code: ['EMRQ0731000780800100'], Type: ['Comment'], Desc: [''], Checked: [false], Text: [endurance] } });
   // A Team Conference copy of a GG item that must not be used.
   items.push({ Type: 'Category', Desc: 'PT Weekly Team Conference Note' }, q(1126, 7737, 'Sit to stand:', GGO, GGO[0]));
   return JSON.stringify({ RTRNCD: '', JSONDATA: [{ JSON: JSON.stringify(items).slice(1, -1) }] });
 }
 
-test('balance: dynamic wins over static; one step for STG, two for LTG, capped at G+', () => {
+test('balance: dynamic wins over static; one step for STG, four for LTG, capped at G+', () => {
   const g = P.buildGoals(evalForm({ sitDyn: 'F-', sitStat: 'G', standStat: 'P' }));
   assert.deepEqual(g.stg.slice(0, 2), [
     'Patient will demonstrate sitting-dynamic balance of FAIR to improve independence with sitting tasks.',
     'Patient will demonstrate standing-static balance of POOR(+) to improve independence with standing tasks.']);
   assert.deepEqual(g.ltg.slice(0, 2), [
-    'Patient will demonstrate sitting-dynamic balance of FAIR(+) to improve independence with sitting tasks.',
-    'Patient will demonstrate standing-static balance of FAIR(-) to improve independence with standing tasks.']);
+    'Patient will demonstrate sitting-dynamic balance of GOOD to improve independence with sitting tasks.',
+    'Patient will demonstrate standing-static balance of FAIR(+) to improve independence with standing tasks.']);
   const top = P.buildGoals(evalForm({ sitDyn: 'G', standDyn: 'G+' }));
   assert.deepEqual(top.stg, []);
   assert.deepEqual(top.ltg, ['Patient will demonstrate sitting-dynamic balance of GOOD(+) to improve independence with sitting tasks.']);
@@ -241,7 +243,7 @@ test('OT builds from its ADL items only, with its own reasons', () => {
     'Patient will use suitable utensils to bring food and/or liquid to the mouth and swallow food and/or liquid once the meal is placed/setup with MODIFIED INDEPENDENT to perform feeding with increased independence.',
     'Patient will wash, rinse, and dry the face, hands, chest, and arms while sitting in a chair or bed with MIN Assist to perform bathing with increased independence.']);
   assert.deepEqual(g.ltg, [
-    'Patient will demonstrate sitting-dynamic balance of GOOD(-) to perform sitting tasks with increased safety and independence.',
+    'Patient will demonstrate sitting-dynamic balance of GOOD(+) to perform sitting tasks with increased safety and independence.',
     'Patient will use suitable utensils to bring food and/or liquid to the mouth and swallow food and/or liquid once the meal is placed/setup with INDEPENDENT to perform feeding with increased independence.',
     'Patient will wash, rinse, and dry the face, hands, chest, and arms while sitting in a chair or bed with SETUP to perform bathing with increased independence.']);
 });
@@ -317,4 +319,39 @@ test('weekly review: Monday to Sunday, only the signed-in user counts', () => {
   assert.equal(P.reviewWeek(rv, ['NURSE, TEST'], '20261222').done.date, 20261222);
   const body = JSON.parse(P.buildReviewsBody({ userId: 'U', token: 't', facility: 204, account: 5, from: 20261221, to: 20261222 }));
   assert.deepEqual(body.data, { USERID: 'U', PASSWD: 't', REQLV6: 204, REQACC: 5, REQFROMDATE: '20261221', REQTODATE: '20261222', REQOPTION: 'R' });
+});
+
+test('only IRF patients get STGs (Jake, 12/23)', () => {
+  const g = { found: true, stg: ['s'], ltg: ['l'], skipped: [] };
+  assert.equal(P.isIrf({ type: 'Rehab' }), true);
+  assert.equal(P.isIrf({ type: 'LTAC' }), false);
+  assert.deepEqual(P.goalsFor(g, true).stg, ['s']);
+  assert.deepEqual(P.goalsFor(g, false).stg, []);
+  assert.deepEqual(P.goalsFor(g, false).ltg, ['l']);
+  assert.deepEqual(P.fillPlan(20261222, P.goalsFor(g, false), 'PT', 20261222).stg, []);
+});
+
+test('balance LTG is four steps up: P- -> FAIR (Jake, 12/23)', () => {
+  const g = P.buildGoals(evalForm({ sitDyn: 'P-' }));
+  assert.match(g.ltg[0], /balance of FAIR to/);
+  assert.match(g.stg[0], /balance of POOR to/);
+});
+
+test('activity tolerance from the Endurance box', () => {
+  for (const [t, c] of [['POOR', 'P'], ['Patient demonstrated POOR activity tolerance. (Poor: Light, non-resistive activity.)', 'P'],
+    ['Poor(-)', 'P-'], ['fair+', 'F+'], ['G-', 'G-'], ['F (+)', 'F+'], ['T', 'T'], ['trace', 'T'], ['N', 'N'], ['Normal', 'N'], ['N/A', null], ['', null]])
+    assert.equal(P.toleranceLevel(t), c, t);
+  const g = P.buildGoals(evalForm({ endurance: 'POOR' }));
+  assert.deepEqual(g.stg, ['Patient will demonstrate activity tolerance of POOR(+) to improve ability to participate in functional activities.']);
+  assert.deepEqual(g.ltg, ['Patient will demonstrate activity tolerance of FAIR(+) to improve ability to participate in functional activities.']);
+  assert.match(P.buildGoals(evalForm({ endurance: 'T' })).ltg[0], /tolerance of FAIR\(-\)/);
+  assert.match(P.buildGoals(evalForm({ endurance: 'G' })).ltg[0], /tolerance of NORMAL/);
+  assert.equal(P.buildGoals(evalForm({ endurance: 'N' })).skipped.find(x => x.item === 'Activity tolerance').why, 'already NORMAL');
+  assert.equal(P.buildGoals(evalForm({ endurance: 'tolerated tx' })).skipped.find(x => x.item === 'Activity tolerance').why, 'no level found in the Endurance box');
+});
+
+test('unticked goals are left out', () => {
+  const g = { found: true, stg: ['a', 'b'], ltg: ['c', 'd'] };
+  assert.deepEqual(P.pickGoals(g, new Set(['b', 'c'])), { found: true, stg: ['a'], ltg: ['d'] });
+  assert.equal(P.pickGoals(g, new Set()), g);
 });

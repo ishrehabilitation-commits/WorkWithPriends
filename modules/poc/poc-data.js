@@ -29,6 +29,7 @@
       // How the bridge recognises the lookups' records: exact name, or one of these codes.
       classificationCodes: ['PT'], disciplineCodes: [['PT'], ['PTA']],
       balanceWhy: which => `to improve independence with ${which} tasks`,
+      toleranceWhy: 'to improve ability to participate in functional activities', // wording not from Jake yet
     },
     // OT (Jake, 12/22): same flow with its own problem, classification and disciplines. Its problem
     // number in WellSky isn't known yet, so it's matched by text only.
@@ -41,6 +42,7 @@
         'Manual Therapy', 'Group Therapy', 'Modalities', 'ADL Training', 'Patient/Family Education', 'Therapeutic Procedure'],
       classificationCodes: ['OT'], disciplineCodes: [['OT'], ['COTA', 'OTA']],
       balanceWhy: which => `to perform ${which} tasks with increased safety and independence`,
+      toleranceWhy: 'to improve ability to participate in functional activities', // wording not from Jake yet
     },
   };
 
@@ -186,7 +188,8 @@
       if (it.Type !== 'Question' || !it.Response) continue;
       const R = it.Response, opts = asArray(R.Desc).map(clean), checked = asArray(R.Checked);
       const k = opts.findIndex((_, i) => checked[i] === true || checked[i] === 'true');
-      out.push({ n: qNum(it), cat, label: clean(it.Desc), options: opts, picked: k >= 0 ? opts[k] : '' });
+      out.push({ n: qNum(it), cat, label: clean(it.Desc), options: opts, picked: k >= 0 ? opts[k] : '',
+        text: asArray(R.Text).map(clean).filter(Boolean).join(' ') });
     }
     return out;
   }
@@ -267,7 +270,7 @@
   }
 
   // Balance: dynamic when set, else static, else nothing; sitting and standing apart.
-  // STG one step up, LTG two steps up, both capped at G+: from G only an LTG (G+), from G+ none.
+  // STG one step up, LTG four steps up (Jake, 12/23: P- -> P -> P+ -> F- -> F), both capped at G+.
   function balanceGoal(qs, which, disc = 'PT') {
     const find = kind => qs.find(q => new RegExp(`^${which}\\s*-\\s*${kind}\\s*:?$`, 'i').test(q.label));
     const code = q => { const m = q && /^\(\s*([PFG][+-]?)\s*\)/i.exec(q.picked); return m ? m[1].toUpperCase() : null; };
@@ -278,8 +281,36 @@
     if (i < 0 || i >= top) return { skip: `already ${c}` };
     const w = which.toLowerCase(), why = (DISCIPLINES[disc] || DISCIPLINES.PT).balanceWhy(w);
     const say = lvl => `Patient will demonstrate ${w}-${kind} balance of ${balanceText(lvl)} ${why}.`;
-    const ltgAt = Math.min(i + 2, top), out = { ltg: say(BALANCE_SCALE[ltgAt]) };
+    const ltgAt = Math.min(i + 4, top), out = { ltg: say(BALANCE_SCALE[ltgAt]) };
     if (i + 1 < ltgAt) out.stg = say(BALANCE_SCALE[i + 1]);
+    return out;
+  }
+
+  // Activity tolerance from the eval's free-text "Endurance:" box (PT 7808, OT 7844; Jake, 12/23).
+  // Written as words (Trace, Poor(-), Fair+ …) or letters (T, P-, F(+), G, N); the first one found counts.
+  // STG one step up, LTG four steps up, capped at NORMAL. Goals use the long words: POOR(-).
+  const TOLERANCE_SCALE = ['T', 'P-', 'P', 'P+', 'F-', 'F', 'F+', 'G-', 'G', 'G+', 'N'];
+  const TOL_WORD = { T: 'TRACE', P: 'POOR', F: 'FAIR', G: 'GOOD', N: 'NORMAL' };
+  const toleranceText = c => TOL_WORD[c[0]] + (c[1] ? `(${c[1]})` : '');
+  function toleranceLevel(text) {
+    const t = String(text || ''), mod = '\\s*(?:\\(\\s*([+-])\\s*\\)|([+-])(?![\\w]))?';
+    const word = new RegExp(`\\b(trace|poor|fair|good|normal)${mod}`, 'i').exec(t);
+    const letter = new RegExp(`(?:^|[^A-Za-z0-9/])([TPFGN])(?![A-Za-z0-9/])${mod}`).exec(t);
+    const pickOf = m => { const c = m[1][0].toUpperCase(), sign = m[2] || m[3] || ''; return c === 'T' || c === 'N' ? c : c + sign; };
+    const found = [word, letter].filter(Boolean).sort((a, b) => a.index - b.index)[0];
+    return found ? pickOf(found) : null;
+  }
+  function toleranceGoal(qs, disc = 'PT') {
+    const q = qs.find(x => /^endurance\s*:?$/i.test(x.label));
+    if (!q) return { skip: 'not on this eval' };
+    const c = toleranceLevel(q.text || q.picked);
+    if (!c) return { skip: q.text ? 'no level found in the Endurance box' : 'Endurance box is blank' };
+    const i = TOLERANCE_SCALE.indexOf(c), top = TOLERANCE_SCALE.length - 1;
+    if (i >= top) return { skip: 'already NORMAL' };
+    const why = (DISCIPLINES[disc] || DISCIPLINES.PT).toleranceWhy;
+    const say = lvl => `Patient will demonstrate activity tolerance of ${toleranceText(lvl)} ${why}.`;
+    const ltgAt = Math.min(i + 4, top), out = { ltg: say(TOLERANCE_SCALE[ltgAt]) };
+    if (i + 1 < ltgAt) out.stg = say(TOLERANCE_SCALE[i + 1]);
     return out;
   }
 
@@ -303,6 +334,7 @@
     };
     add('Sitting balance', balanceGoal(qs, 'Sitting', disc));
     add('Standing balance', balanceGoal(qs, 'Standing', disc));
+    add('Activity tolerance', toleranceGoal(qs, disc), 'tolerance');
     for (const key of GOAL_ITEMS[disc] || []) {
       if (DISTANCE[key]) { add(DISTANCE[key].name, distanceGoal(byNum, key), key); continue; }
       const q = byNum.get(GG[key].q);
@@ -424,6 +456,9 @@
   }
 
   // Text for the clipboard, to paste into WellSky's Add Free Form goal.
+  // The goals with the ones the therapist unticked left out (Jake, 12/23). skip: Set of goal texts.
+  const pickGoals = (goals, skip) => (!goals || !skip || !skip.size ? goals
+    : { ...goals, stg: goals.stg.filter(t => !skip.has(t)), ltg: goals.ltg.filter(t => !skip.has(t)) });
   function goalsText(goals) {
     const part = (label, list) => (list && list.length ? `${label}:\r\n${list.map((g, i) => `${i + 1}. ${g}`).join('\r\n')}` : '');
     return [part('STG', goals && goals.stg), part('LTG', goals && goals.ltg)].filter(Boolean).join('\r\n\r\n');
@@ -443,6 +478,10 @@
     return 'ok';
   }
   const needsSomething = s => s !== 'ok';
+  // Jake, 12/23 (from staff): only IRF patients get STGs; everyone else (LTAC) gets LTGs only, PT and OT.
+  // census type 'Rehab' = IRF (caseload-data.js typeMatch).
+  const isIrf = p => !!p && p.type === 'Rehab';
+  const goalsFor = (goals, irf) => (!goals || irf ? goals : { ...goals, stg: [] });
 
   /* ---------- weekly review (Jake, 12/22) ---------- */
   // Each plan of care is reviewed once a week, Monday to Sunday, by the therapist: Plan of Care >
@@ -475,7 +514,7 @@
     GG, GOAL_ITEMS, LEVELS, BALANCE_SCALE, balanceText, evalQuestions, ggLevel, ggGoal, distanceGoal, balanceGoal, buildGoals, targets,
     buildPlanBody, parsePlan, planStatus, compareGoals, goalsText, rowState, needsSomething, same,
     stgTarget, ltgTarget, canFill, fillPlan,
-    weekStart, buildReviewsBody, parseReviews, sameName, reviewWeek };
+    isIrf, goalsFor, pickGoals, toleranceLevel, toleranceGoal, TOLERANCE_SCALE, weekStart, buildReviewsBody, parseReviews, sameName, reviewWeek };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WWPPoc = api;
 })(typeof self !== 'undefined' ? self : this);
