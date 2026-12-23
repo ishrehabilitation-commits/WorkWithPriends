@@ -36,8 +36,9 @@
       title: 'Occupational Therapy: ADL Impairments', number: null, evalForm: 'E81',
       classification: 'Occupational Therapy', reviewedWith: 'Patient',
       disciplines: ['Occupational Therapist', 'Occupational Therapist Assistant'],
-      interventions: ['Therapeutic Exercise', 'Therapeutic Activity', 'Neuromuscular Re-education', 'Gait Training',
-        'Manual Therapy', 'Group Therapy', 'Modalities'],
+      // Jake, 12/22: PT's list without Gait Training, plus ADL Training, Patient/Family Education, Therapeutic Procedure.
+      interventions: ['Therapeutic Exercise', 'Therapeutic Activity', 'Neuromuscular Re-education',
+        'Manual Therapy', 'Group Therapy', 'Modalities', 'ADL Training', 'Patient/Family Education', 'Therapeutic Procedure'],
       classificationCodes: ['OT'], disciplineCodes: [['OT'], ['COTA', 'OTA']],
       balanceWhy: which => `to perform ${which} tasks with increased safety and independence`,
     },

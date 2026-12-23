@@ -27,6 +27,7 @@
     view.innerHTML = `
       <form class="controls">
         <button type="submit" class="primary">Check plans of care</button>
+        <button type="button" class="poc-fillall" hidden title="Fills each patient shown that has eval goals and no plan yet, one at a time. Waits for you to press Add in WellSky, closes that chart, then opens the next.">Fill all in WellSky</button>
         <label>Discipline <select name="disc"><option value="PT">PT</option><option value="OT">OT</option></select></label>
         <label>Patients <select name="typePref"><option value="ltac">LTAC</option><option value="irf">IRF</option><option value="both">Both</option></select></label>
         <label class="disch"><input type="checkbox" name="onlyNeeds" checked> Only patients that need something</label>
@@ -45,7 +46,9 @@
           below its Discharge Goal (LTG = the discharge goal, STG = one level above admission), with one gait and one wheelchair goal (the farthest).
           Click a row to see each goal and copy them. <b>Fill in WellSky</b> (no problem yet) opens Plan of Care and fills WellSky's
           Add Problem window: the problem dated the eval, each STG (target +7 days) and LTG (target +30 days) reviewed with Patient, and the
-          interventions for the therapist and assistant. It stops there: check it and press <b>Add</b> yourself.</p>
+          interventions for the therapist and assistant. It stops there: check it and press <b>Add</b> yourself.
+          <b>Fill all in WellSky</b> does the same for each patient shown, in room order: after you press Add it closes that chart and opens the next.
+          Closing the window without Add (or Skip on the bar) leaves that chart open and moves on; Stop ends the run.</p>
       </div>`;
     const $ = s => view.querySelector(s);
     const statusEl = $('.status');
@@ -104,6 +107,9 @@
     function render() {
       const hd = view.querySelector('.poc-evalhd'); if (hd) hd.textContent = `${state.disc} eval`;
       const rows = shown();
+      const todo = rows.filter(r => P.canFill(r.evalInfo, r.status)).length, fa = $('.poc-fillall');
+      fa.hidden = !todo && !run; fa.disabled = state.busy || (filling && !run);
+      fa.textContent = run ? 'Stop the fill run' : `Fill all in WellSky (${todo})`;
       ctx.setCount(state.rows.filter(r => P.needsSomething(r.state) && r.state !== 'noeval' && r.state !== 'unknown').length);
       const tb = $('tbody');
       if (!state.rows.length) {
@@ -208,7 +214,7 @@
     }
 
     // ---------- fill WellSky's Add Problem window (bridge.js, page world) ----------
-    const EV = 'wwp:poc2:';
+    const EV = 'wwp:poc3:';
     const ping = (ms = 500) => new Promise(resolve => {
       const on = () => { clearTimeout(t); document.removeEventListener(EV + 'pong', on); resolve(true); };
       const t = setTimeout(() => { document.removeEventListener(EV + 'pong', on); resolve(false); }, ms);
@@ -220,38 +226,97 @@
       await chrome.runtime.sendMessage({ type: 'wwp:injectPoc' }).catch(() => null);
       return ping(1000);
     }
-    let filling = false;
+    let filling = false, run = null; // run: the Fill all in progress
     document.addEventListener(EV + 'status', e => {
       try { const d = JSON.parse(e.detail); if (filling && d.msg) { setStatus(d.msg, d.err); ctx.toast(d.msg, d.err); } } catch { /* not ours */ }
     });
+    const once = (type, ms, fallback) => new Promise(resolve => {
+      const t = ms ? setTimeout(() => { document.removeEventListener(type, on); resolve(fallback); }, ms) : null;
+      const on = e => { clearTimeout(t); document.removeEventListener(type, on); try { resolve(JSON.parse(e.detail)); } catch { resolve(fallback); } };
+      document.addEventListener(type, on);
+    });
+    const send = (type, detail) => document.dispatchEvent(new CustomEvent(type, { detail: JSON.stringify(detail) }));
+    async function recheck(r) {
+      const { token } = await getSession();
+      const res = await json('/Interactant/get/HOHCPLNL', P.buildPlanBody({ userId: state.userId, token, facility: state.facility, account: r.acct, mrn: r.p.mrn }));
+      if (!res.ok) throw new Error(`Couldn't check the Plan of Care (HTTP ${res.status}).`);
+      r.status = P.planStatus(P.parsePlan(res.text), r.disc, CL.ymd(new Date()));
+      update(r); render();
+      return r.status.present;
+    }
+    // Fill one patient's Add Problem window. -> {ok, present, message|error}
+    async function fillRow(r) {
+      setStatus(`${r.p.name}: checking the Plan of Care again…`);
+      // Someone may have added it since the list loaded.
+      if (await recheck(r)) return { ok: false, present: true, error: `${r.p.name} already has a ${r.disc} plan of care. Nothing was filled.` };
+      if (!await ensureBridge()) throw new Error("WellSky isn't answering the extension. Refresh the WellSky page (F5) and try again.");
+      const detail = { lv6: state.facility, account: r.acct, mrn: r.p.mrn || '', ...P.fillPlan(r.evalInfo.note.date, r.evalInfo.goals, r.disc, CL.ymd(new Date())) };
+      const done = once(EV + 'filled', 180000, { ok: false, error: 'WellSky took too long. Check the Plan of Care window.' });
+      ctx.hide();
+      send(EV + 'fill', detail);
+      const out = await done;
+      return out.ok ? { ok: true, message: `${r.p.name}: ${out.message}` } : { ok: false, error: `${r.p.name}: ${out.error}` };
+    }
     async function fillOne(i) {
       const r = state.rows[i];
       if (!r || filling || !P.canFill(r.evalInfo, r.status)) return;
-      filling = true;
+      filling = true; render();
       try {
-        // Someone may have added it since the list loaded.
-        setStatus(`${r.p.name}: checking the Plan of Care again…`);
-        const { token } = await getSession();
-        const res = await json('/Interactant/get/HOHCPLNL', P.buildPlanBody({ userId: state.userId, token, facility: state.facility, account: r.acct, mrn: r.p.mrn }));
-        if (!res.ok) throw new Error(`Couldn't check the Plan of Care (HTTP ${res.status}).`);
-        r.status = P.planStatus(P.parsePlan(res.text), r.disc, CL.ymd(new Date()));
-        update(r); render();
-        if (r.status.present) { setStatus(`${r.p.name} already has a ${r.disc} plan of care. Nothing was filled.`); return; }
-        if (!await ensureBridge()) throw new Error("WellSky isn't answering the extension. Refresh the WellSky page (F5) and try again.");
-        const detail = { lv6: state.facility, account: r.acct, mrn: r.p.mrn || '', ...P.fillPlan(r.evalInfo.note.date, r.evalInfo.goals, r.disc, CL.ymd(new Date())) };
-        const done = new Promise(resolve => {
-          const t = setTimeout(() => { document.removeEventListener(EV + 'filled', on); resolve({ ok: false, error: 'WellSky took too long. Check the Plan of Care window.' }); }, 180000);
-          const on = e => { clearTimeout(t); document.removeEventListener(EV + 'filled', on); try { resolve(JSON.parse(e.detail)); } catch { resolve({ ok: false, error: 'No answer from WellSky.' }); } };
-          document.addEventListener(EV + 'filled', on);
-        });
-        ctx.hide();
-        document.dispatchEvent(new CustomEvent(EV + 'fill', { detail: JSON.stringify(detail) }));
-        const out = await done;
-        const msg = `${r.p.name}: ${out.ok ? out.message : out.error}`;
-        setStatus(msg, !out.ok); ctx.toast(msg, !out.ok);
+        const out = await fillRow(r);
+        const msg = out.ok ? out.message : out.error;
+        setStatus(msg, !out.ok && !out.present); ctx.toast(msg, !out.ok && !out.present);
       } catch (e) {
         setStatus(e.message, true); ctx.toast(e.message, true);
-      } finally { filling = false; }
+      } finally { filling = false; render(); }
+    }
+
+    // Fill all (Jake, 12/22): each patient shown with eval goals and no plan, in room order. Waits for
+    // the therapist's Add (the window closes and the plan is there), closes that chart, opens the next.
+    async function fillAll() {
+      if (run) { run.stop = true; send(EV + 'stopWait', {}); return; }
+      if (filling || state.busy) return;
+      const list = shown().filter(r => P.canFill(r.evalInfo, r.status));
+      if (!list.length) return;
+      run = { stop: false };
+      filling = true; render();
+      const tally = { added: [], skipped: [] };
+      let stopped = false, problem = '';
+      try {
+        for (let k = 0; k < list.length && !run.stop; k++) {
+          const r = list[k], of = `(${k + 1} of ${list.length})`;
+          let out;
+          try { out = await fillRow(r); } catch (e) { out = { ok: false, error: e.message, fatal: true }; }
+          if (out.present) { tally.skipped.push(`${r.p.name} (already had one)`); continue; }
+          const label = out.ok
+            ? `${r.p.name} ${of}: review the Plan of Care, then press Add. The next patient opens after that.`
+            : `${r.p.name} ${of}: ${String(out.error).replace(r.p.name + ': ', '')} Fix it and press Add, or Skip.`;
+          setStatus(label, !out.ok);
+          if (out.fatal && /isn't answering/.test(out.error)) { problem = out.error; stopped = true; break; }
+          const answer = once(EV + 'waited', 0, { result: 'stop' });
+          send(EV + 'wait', { account: r.acct, label, error: !out.ok });
+          const waited = await answer;
+          if (waited.result === 'stop' || run.stop) { stopped = true; break; }
+          let saved = false;
+          if (waited.result === 'closed') {
+            // The save reaches the plan a moment after the window closes.
+            for (let t = 0; t < 8 && !saved; t++) { await new Promise(x => setTimeout(x, t ? 1200 : 600)); saved = await recheck(r).catch(() => false); }
+          }
+          if (saved) {
+            tally.added.push(r.p.name);
+            const closed = once(EV + 'closed', 4000, { ok: false }); // listen first: the bridge answers at once
+            send(EV + 'closeChart', { lv6: state.facility, account: r.acct, mrn: r.p.mrn || '' });
+            await closed;
+            await new Promise(x => setTimeout(x, 800));
+          } else tally.skipped.push(`${r.p.name} (${waited.result === 'skip' ? 'skipped' : 'closed without Add'}, chart left open)`);
+        }
+      } finally {
+        if (run.stop) stopped = true;
+        run = null; filling = false;
+        const msg = problem || `Fill run ${stopped ? 'stopped' : 'done'}: ${tally.added.length} added` +
+          (tally.added.length ? ` (${tally.added.join(', ')})` : '') + (tally.skipped.length ? `. Skipped: ${tally.skipped.join('; ')}` : '') + '.';
+        setStatus(msg, !!problem); ctx.toast(msg, !!problem);
+        render();
+      }
     }
 
     async function copy(i) {
@@ -291,6 +356,7 @@
       savePrefs(); render();
     });
     view.addEventListener('click', e => {
+      if (e.target.closest('.poc-fillall')) { fillAll(); return; }
       const f = e.target.closest('[data-fill]');
       if (f) { fillOne(+f.dataset.fill); return; }
       const c = e.target.closest('[data-copy]');
