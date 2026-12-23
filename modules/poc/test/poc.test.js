@@ -357,3 +357,11 @@ test('unticked goals are left out', () => {
   assert.deepEqual(P.pickGoals(g, new Set(['b', 'c'])), { found: true, stg: ['a'], ltg: ['d'] });
   assert.equal(P.pickGoals(g, new Set()), g);
 });
+
+test('chosen interventions keep the plan order; none chosen means all', () => {
+  const all = P.DISCIPLINES.PT.interventions;
+  assert.deepEqual(P.chooseInterventions(all, null), all);
+  assert.deepEqual(P.chooseInterventions(all, []), all);
+  assert.deepEqual(P.chooseInterventions(all, ['Modalities', 'Therapeutic Exercise']), ['Therapeutic Exercise', 'Modalities']);
+  assert.deepEqual(P.chooseInterventions(['Therapeutic Exercise'], ['Gait Training']), []);
+});
