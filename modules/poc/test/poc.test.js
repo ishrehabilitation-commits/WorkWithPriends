@@ -318,3 +318,13 @@ test('weekly review: Monday to Sunday, only the signed-in user counts', () => {
   const body = JSON.parse(P.buildReviewsBody({ userId: 'U', token: 't', facility: 204, account: 5, from: 20261221, to: 20261222 }));
   assert.deepEqual(body.data, { USERID: 'U', PASSWD: 't', REQLV6: 204, REQACC: 5, REQFROMDATE: '20261221', REQTODATE: '20261222', REQOPTION: 'R' });
 });
+
+test('only IRF patients get STGs (Jake, 12/23)', () => {
+  const g = { found: true, stg: ['s'], ltg: ['l'], skipped: [] };
+  assert.equal(P.isIrf({ type: 'Rehab' }), true);
+  assert.equal(P.isIrf({ type: 'LTAC' }), false);
+  assert.deepEqual(P.goalsFor(g, true).stg, ['s']);
+  assert.deepEqual(P.goalsFor(g, false).stg, []);
+  assert.deepEqual(P.goalsFor(g, false).ltg, ['l']);
+  assert.deepEqual(P.fillPlan(20261222, P.goalsFor(g, false), 'PT', 20261222).stg, []);
+});

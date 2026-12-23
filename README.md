@@ -204,7 +204,7 @@ picker in the header applies to every tab.
   problem yet, **Fill in WellSky** checks the plan again, opens the chart on
   Plan of Care (its tab, or Clinical Documentation > Plan of Care) and fills
   WellSky's own Add Problem window (`bridge.js`): the problem dated the eval,
-  Classification Physical Therapy, each STG (target +7 days) and LTG (target +30
+  Classification Physical Therapy, each STG (IRF patients only; target +7 days) and LTG (target +30
   days) reviewed with Patient, and Therapeutic Exercise,
   Therapeutic Activity, Neuromuscular Re-education, Gait Training (only with a
   walking goal), Manual
