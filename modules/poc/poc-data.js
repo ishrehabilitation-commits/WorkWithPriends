@@ -459,6 +459,9 @@
   }
 
   // Text for the clipboard, to paste into WellSky's Add Free Form goal.
+  // The interventions the therapist picked in the tab (Jake, 12/23), in the plan's order.
+  // chosen: names to keep, or null/empty for all.
+  const chooseInterventions = (list, chosen) => (!chosen || !chosen.length ? list.slice() : list.filter(iv => chosen.includes(iv)));
   // The goals with the ones the therapist unticked left out (Jake, 12/23). skip: Set of goal texts.
   const pickGoals = (goals, skip) => (!goals || !skip || !skip.size ? goals
     : { ...goals, stg: goals.stg.filter(t => !skip.has(t)), ltg: goals.ltg.filter(t => !skip.has(t)) });
@@ -517,7 +520,7 @@
     GG, GOAL_ITEMS, LEVELS, BALANCE_SCALE, balanceText, evalQuestions, ggLevel, ggGoal, distanceGoal, balanceGoal, buildGoals, targets,
     buildPlanBody, parsePlan, planStatus, compareGoals, goalsText, rowState, needsSomething, same,
     stgTarget, ltgTarget, canFill, fillPlan,
-    isIrf, goalsFor, pickGoals, toleranceLevel, toleranceGoal, TOLERANCE_SCALE, weekStart, buildReviewsBody, parseReviews, sameName, reviewWeek };
+    isIrf, goalsFor, pickGoals, chooseInterventions, toleranceLevel, toleranceGoal, TOLERANCE_SCALE, weekStart, buildReviewsBody, parseReviews, sameName, reviewWeek };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WWPPoc = api;
 })(typeof self !== 'undefined' ? self : this);

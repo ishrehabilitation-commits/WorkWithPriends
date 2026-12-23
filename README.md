@@ -213,7 +213,9 @@ picker in the header applies to every tab.
   walking goal), Manual
   Therapy, Group Therapy and Modalities for Physical Therapist and Physical
   Therapist Assistant. It never presses **Add**: review and press it yourself
-  (that's when WellSky saves, HOHCPLN). **Fill all in WellSky** does this for
+  (that's when WellSky saves, HOHCPLN). **PT/OT interventions** opens a picker
+  (Select all / Deselect all, at least one) for which interventions the fills add;
+  it's saved per discipline. **Fill all in WellSky** does this for
   each patient shown that needs it, in room order. A bar over WellSky names the
   patient. Once you press Add and the plan shows up, it closes that chart and
   opens the next. Closing without Add, or **Skip patient**, leaves the chart open

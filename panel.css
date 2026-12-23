@@ -505,3 +505,10 @@ td.tot { font-weight: 600; border-left: 1px solid var(--line); }
 .caseload .cl-tc { display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 8px; font-size: 10px; font-weight: 700; }
 .caseload .cl-tc.ok { background: #dff1e5; color: var(--met); }
 .caseload .cl-tc.due { background: #fff3c4; color: #8a5a00; }
+.poc .poc-ivdlg { border: 1px solid #b9c6d3; border-radius: 6px; padding: 10px 14px; font-size: 12px; min-width: 240px; }
+.poc .poc-ivdlg::backdrop { background: rgba(0, 0, 0, .2); }
+.poc .poc-ivlist label { display: block; margin: 3px 0; }
+.poc .poc-ivbar { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+.poc .poc-ivbar button { padding: 2px 8px; border: 1px solid #b9c6d3; border-radius: 3px; background: #fff; font-size: 11px; cursor: pointer; }
+.poc .poc-ivbar button.primary { background: #1f2d4d; color: #fff; border-color: #1f2d4d; }
+.poc .poc-ivbar button:disabled { opacity: .5; cursor: default; }
