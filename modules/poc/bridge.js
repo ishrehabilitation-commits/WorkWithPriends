@@ -14,25 +14,30 @@
  *   5. Stop. The Add Problem window's Add is never pressed here.
  * The goal and intervention Saves only add rows to the open Add Problem window; nothing
  * reaches the chart until the therapist presses Add (that is the HOHCPLN call).
- * Events are "wwp:poc3:*" (bump the number whenever this file changes; poc3 adds the run):
- *   wwp:poc3:ping -> wwp:poc3:pong
- *   wwp:poc3:fill {lv6, account, mrn, problem, classification, classificationCodes, effective,
+ * Events are "wwp:poc4:*" (bump the number whenever this file changes; poc4 adds the weekly review):
+ *   wwp:poc4:ping -> wwp:poc4:pong
+ *   wwp:poc4:fill {lv6, account, mrn, problem, classification, classificationCodes, effective,
  *                  stg:[{text,target}], ltg:[…], interventions:[text], disciplines:[name, name],
  *                  disciplineCodes:[[code…], [code…]], reviewedWith}
- *     -> wwp:poc3:status {msg, err} …, wwp:poc3:filled {ok, error, message}
- *   wwp:poc3:wait {account, label, error} -> wwp:poc3:waited {result: 'closed'|'skip'|'stop'}
+ *     -> wwp:poc4:status {msg, err} …, wwp:poc4:filled {ok, error, message}
+ *   wwp:poc4:wait {account, label, error} -> wwp:poc4:waited {result: 'closed'|'skip'|'stop'}
  *     For "Fill all" (Jake, 12/22): shows a bar over WellSky ("press Add", Skip, Stop) and
  *     answers once the Add Problem window filled for that account closes (Add or Cancel; the
  *     tab tells which from the plan) or a button is pressed.
- *   wwp:poc3:stopWait -> the bar answers 'stop'
- *   wwp:poc3:closeChart {lv6, account, mrn} -> wwp:poc3:closed {ok}
+ *   wwp:poc4:stopWait -> the bar answers 'stop'
+ *   wwp:poc4:closeChart {lv6, account, mrn} -> wwp:poc4:closed {ok}
+ *   wwp:poc4:review {lv6, account, mrn, label} -> wwp:poc4:reviewed {ok, error, stopped}
+ *     Weekly review (Jake, 12/22): Plan of Care > Review > "Review Plan of Care" > Yes on
+ *     "Are you sure you want to mark the plan of care as reviewed?" (WellSky then sends HOHPDCPI V).
+ *     Shows the bar (Stop only) while it runs. wwp:poc4:stopReview stops before the next Yes.
+ *   wwp:poc4:whoami -> wwp:poc4:me {names: [the signed-in user's name fields, e.g. "Kelley, Jacob"]}
  *   PT: Physical Therapy / Physical Therapist + Assistant; OT: Occupational Therapy /
  *   Occupational Therapist + Assistant (poc-data.js DISCIPLINES).
  */
 (() => {
-  if (window.__wwpPocBridge3) return;
-  window.__wwpPocBridge3 = true;
-  const V = 'wwp:poc3:';
+  if (window.__wwpPocBridge4) return;
+  window.__wwpPocBridge4 = true;
+  const V = 'wwp:poc4:';
   const send = (type, detail) => document.dispatchEvent(new CustomEvent(type, { detail: JSON.stringify(detail) }));
   const read = e => { try { return JSON.parse(e.detail); } catch (err) { return {}; } };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -222,7 +227,7 @@
 
   /* ---------- Fill all: wait for the therapist, then close the chart ---------- */
   let bar = null, barAnswer = null;
-  function showBar(label, error) {
+  function showBar(label, error, noSkip) {
     if (!bar) {
       bar = document.createElement('div');
       bar.id = 'wwp-poc-run';
@@ -234,6 +239,7 @@
       document.body.appendChild(bar);
     }
     bar.querySelector('.msg').textContent = label;
+    bar.querySelector('[data-a=skip]').style.display = noSkip ? 'none' : '';
     bar.style.background = error ? '#8a1f1f' : '#1f2d4d';
     bar.style.display = 'flex';
   }
@@ -258,6 +264,52 @@
     return true;
   }
 
+  /* ---------- weekly review ---------- */
+  let stopReview = false;
+  async function review(p) {
+    stopReview = false;
+    showBar(p.label || 'Reviewing the Plan of Care…', false, true);
+    barAnswer = () => { stopReview = true; };
+    try {
+      const { chart } = await openPlan(p.lv6, p.account, p.mrn);
+      if (stopReview) return { ok: false, stopped: true, error: 'Stopped.' };
+      // Review is a split button on the Problems grid's toolbar; its menu has "Review Plan of Care".
+      const btn = await waitFor(() => chart.query('button').find(b => shown(b) && !b.isDisabled() && /^review$/i.test(text(b)) && b.menu), 8000);
+      if (!btn) throw new Error("Couldn't find the Review button on Plan of Care.");
+      status('Review > Review Plan of Care…');
+      btn.showMenu ? btn.showMenu() : click(btn);
+      const item = await waitFor(() => btn.menu.query('menuitem').find(m => /^review plan of care$/i.test(text(m)) && m.rendered && !m.disabled), 4000);
+      if (!item) { if (btn.menu.isVisible()) btn.menu.hide(); throw new Error('The Review menu has no "Review Plan of Care".'); }
+      click(item);
+      if (btn.menu.isVisible()) btn.menu.hide();
+      // "Are you sure you want to mark the plan of care as reviewed?" -> Yes.
+      const box = await waitFor(() => Ext.ComponentQuery.query('messagebox').find(m => shown(m) && /mark the plan of care as reviewed/i.test(String((m.msg && (m.msg.getValue ? m.msg.getValue() : m.msg.html)) || (m.el && m.el.dom.textContent) || ''))), 6000);
+      if (!box) throw new Error("WellSky didn't ask to mark the plan of care as reviewed.");
+      if (stopReview) { const no = box.query('button').find(b => shown(b) && /^no$/i.test(text(b))); if (no) click(no); return { ok: false, stopped: true, error: 'Stopped.' }; }
+      const yes = box.query('button').find(b => shown(b) && /^yes$/i.test(text(b)));
+      if (!yes) throw new Error('The review question has no Yes button.');
+      click(yes);
+      await waitFor(() => !shown(box), 6000);
+      return { ok: true, stopped: stopReview };
+    } finally { hideBar(); }
+  }
+  // The signed-in user's name as WellSky writes it on reviews ("Last, First"), from any name field.
+  function whoami() {
+    const u = (window.HCS && HCS.userData) || {}, names = new Set();
+    for (const [k, v] of Object.entries(u)) if (/name/i.test(k) && typeof v === 'string' && /[a-z]/i.test(v) && v.trim().length > 2) names.add(v.trim());
+    const f = u.USERFNAME || u.USERFIRSTNAME || u.FIRSTNAME, l = u.USERLNAME || u.USERLASTNAME || u.LASTNAME;
+    if (f && l) names.add(`${String(l).trim()}, ${String(f).trim()}`);
+    return [...names];
+  }
+  document.addEventListener(V + 'review', async e => {
+    if (busy) return send(V + 'reviewed', { ok: false, error: 'A Plan of Care fill is already running.' });
+    busy = true;
+    try { send(V + 'reviewed', await review(read(e))); }
+    catch (err) { send(V + 'reviewed', { ok: false, error: err.message }); }
+    finally { busy = false; }
+  });
+  document.addEventListener(V + 'stopReview', () => { stopReview = true; });
+  document.addEventListener(V + 'whoami', () => { let names = []; try { names = whoami(); } catch (err) { /* none */ } send(V + 'me', { names }); });
   document.addEventListener(V + 'wait', async e => send(V + 'waited', { result: await waitForTherapist(read(e)) }));
   document.addEventListener(V + 'stopWait', () => { if (barAnswer) barAnswer('stop'); });
   document.addEventListener(V + 'closeChart', e => { let ok = false; try { ok = closeChart(read(e)); } catch (err) { /* left open */ } send(V + 'closed', { ok }); });

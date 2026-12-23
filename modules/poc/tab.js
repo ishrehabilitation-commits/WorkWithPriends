@@ -22,11 +22,12 @@
 
   function init(view, ctx) {
     const { esc } = ctx;
-    const state = { busy: false, rows: [], facility: null, gen: 0, onlyNeeds: true, onlyMine: false, typePref: 'ltac', disc: 'PT', open: new Set(), userId: '' };
+    const state = { busy: false, rows: [], facility: null, gen: 0, onlyNeeds: true, onlyMine: false, typePref: 'ltac', disc: 'PT', open: new Set(), userId: '', names: new Set(), reviewName: '' };
     view.classList.add('poc');
     view.innerHTML = `
       <form class="controls">
         <button type="submit" class="primary">Check plans of care</button>
+        <button type="button" class="poc-reviewall" hidden title="Marks each plan of care shown as reviewed in WellSky (Review > Review Plan of Care > Yes), once a week Monday to Sunday. Skips plans you already reviewed this week.">Review all</button>
         <button type="button" class="poc-fillall" hidden title="Fills each patient shown that has eval goals and no plan yet, one at a time. Waits for you to press Add in WellSky, closes that chart, then opens the next.">Fill all in WellSky</button>
         <label>Discipline <select name="disc"><option value="PT">PT</option><option value="OT">OT</option></select></label>
         <label>Patients <select name="typePref"><option value="ltac">LTAC</option><option value="irf">IRF</option><option value="both">Both</option></select></label>
@@ -48,7 +49,9 @@
           Add Problem window: the problem dated the eval, each STG (target +7 days) and LTG (target +30 days) reviewed with Patient, and the
           interventions for the therapist and assistant. It stops there: check it and press <b>Add</b> yourself.
           <b>Fill all in WellSky</b> does the same for each patient shown, in room order: after you press Add it closes that chart and opens the next.
-          Closing the window without Add (or Skip on the bar) leaves that chart open and moves on; Stop ends the run.</p>
+          Closing the window without Add (or Skip on the bar) leaves that chart open and moves on; Stop ends the run.
+          Plans are reviewed once a week (Monday to Sunday): <b>Review all</b> opens each plan you haven't reviewed this week, presses
+          Review > Review Plan of Care > Yes, and closes the chart.</p>
       </div>`;
     const $ = s => view.querySelector(s);
     const statusEl = $('.status');
@@ -56,17 +59,29 @@
     const mmdd = n => CL.mmdd(n);
 
     function shown() {
-      return state.rows.filter(r => (!state.onlyNeeds || P.needsSomething(r.state))
+      return state.rows.filter(r => (!state.onlyNeeds || P.needsSomething(r.state) || reviewDue(r))
         && (!state.onlyMine || (r.evalInfo && r.evalInfo.note && String(r.evalInfo.note.byId).toUpperCase() === state.userId.toUpperCase())));
     }
 
+    const today = () => CL.ymd(new Date());
+    const names = () => [...state.names, ...(state.reviewName ? [state.reviewName] : [])];
+    const reviewOf = r => r.reviews ? P.reviewWeek(r.reviews, names(), today()) : null;
+    const reviewDue = r => !!(r.status && r.status.present && r.reviews && !reviewOf(r).done);
+    function reviewLine(r) {
+      if (!r.status || !r.status.present) return '';
+      if (r.reviewErr) return `<br><span class="poc-warn" title="${esc(r.reviewErr)}">Reviews couldn't be read</span>`;
+      if (!r.reviews) return r.loading ? '' : '';
+      const w = reviewOf(r);
+      if (w.done) return `<br><span class="poc-ok">Reviewed ${esc(mmdd(w.done.date))}</span>`;
+      return `<br><span class="poc-warn">Review due${w.last ? ` (last ${esc(mmdd(w.last.date))})` : ''}</span>`;
+    }
     function planCell(r) {
       if (r.planErr) return `<span class="poc-bad" title="${esc(r.planErr)}">Couldn't read</span>`;
       if (!r.status) return r.loading ? '<span class="poc-muted">…</span>' : '';
       const s = r.status;
       if (!s.present) return '<span class="poc-bad">✗ Missing</span>';
       const by = s.problems[0].by ? ` title="Added ${esc(mmdd(s.problems[0].start))} by ${esc(s.problems[0].by)}"` : '';
-      return `<span class="poc-ok"${by}>✓ Open ${esc(mmdd(s.problems[0].start))}</span>`;
+      return `<span class="poc-ok"${by}>✓ Open ${esc(mmdd(s.problems[0].start))}</span>${reviewLine(r)}`;
     }
     function goalsCell(r) {
       if (!r.evalInfo || !r.evalInfo.note) return '';
@@ -75,7 +90,7 @@
       if (!g) return r.loading ? '<span class="poc-muted">…</span>' : '';
       if (g.error && !g.stg.length && !g.ltg.length) return `<span class="poc-warn" title="${esc(g.error)}">No goals in eval</span>`;
       if (!r.status || !r.status.present) return `<span class="poc-muted">${g.stg.length} STG, ${g.ltg.length} LTG in eval</span>`;
-      const c = r.cmp;
+      const c = r.cmp || P.compareGoals(g, r.status.goals); // cmp lands once the row is done
       const cls = c.onPlan === c.total ? 'poc-ok' : c.onPlan ? 'poc-warn' : 'poc-bad';
       const extra = g.error ? ` <span class="poc-warn" title="${esc(g.error)}">!</span>` : '';
       return `<span class="${cls}" title="Plan has ${r.status.goals.length} goal(s), ${r.status.openGoals} open">${c.onPlan} of ${c.total}</span>${extra}`;
@@ -110,6 +125,9 @@
       const todo = rows.filter(r => P.canFill(r.evalInfo, r.status)).length, fa = $('.poc-fillall');
       fa.hidden = !todo && !run; fa.disabled = state.busy || (filling && !run);
       fa.textContent = run ? 'Stop the fill run' : `Fill all in WellSky (${todo})`;
+      const due = rows.filter(reviewDue).length, ra = $('.poc-reviewall');
+      ra.hidden = !due && !reviewRun; ra.disabled = state.busy || (filling && !reviewRun);
+      ra.textContent = reviewRun ? 'Stop reviewing' : `Review all (${due})`;
       ctx.setCount(state.rows.filter(r => P.needsSomething(r.state) && r.state !== 'noeval' && r.state !== 'unknown').length);
       const tb = $('tbody');
       if (!state.rows.length) {
@@ -181,7 +199,9 @@
             try {
               if (notesRes.status === 'rejected') throw notesRes.reason;
               if (!notesRes.value.ok) throw new Error(`HTTP ${notesRes.value.status}`);
-              const note = P.latestEval(CL.parseNotes(notesRes.value.text), disc);
+              const notes = CL.parseNotes(notesRes.value.text);
+              for (const n of notes) if (n.by && String(n.byId).toUpperCase() === userId.toUpperCase()) state.names.add(n.by);
+              const note = P.latestEval(notes, disc);
               r.evalInfo = note ? { note, goals: null } : null;
               if (note) {
                 const fr = await json('/Interactant/get/HXHFORM', CL.buildFormReadBody({ ...base, formCode: P.DISCIPLINES[disc].evalForm, note }));
@@ -193,6 +213,14 @@
               if (!r.evalInfo) r.evalInfo = { note: r.p[disc] && r.p[disc].evalDate ? { date: Number(r.p[disc].evalDate), byId: '', by: r.p[disc].evalBy || '' } : null, goals: null };
               stats.failed++; stats.err = stats.err || r.evalErr;
             }
+            // This week's reviews (and the last few weeks', for "last reviewed").
+            if (r.status && r.status.present) {
+              try {
+                const rv = await json('/Interactant/get/HOHPDCPI', P.buildReviewsBody({ ...base, from: CL.addDays(today, -42), to: today }));
+                if (!rv.ok) throw new Error(`HTTP ${rv.status}`);
+                r.reviews = P.parseReviews(rv.text);
+              } catch (e) { r.reviewErr = String(e.message || e).slice(0, 160); }
+            }
             r.loading = false;
             update(r);
             if (gen === state.gen) render();
@@ -200,9 +228,13 @@
         }));
         if (gen !== state.gen) return;
         state.loaded = true;
+        // The name WellSky writes on reviews ("Last, First"), from the page too.
+        try { if (await ensureBridge()) { const me = once(EV + 'me', 1500, { names: [] }); send(EV + 'whoami', {}); (await me).names.forEach(n => state.names.add(n)); } } catch { /* notes only */ }
         const count = s => state.rows.filter(r => r.state === s).length;
         const missing = count('missing'), partial = count('partial'), review = count('review');
-        setStatus(`${state.rows.length} on the ${disc} caseload: ${missing} missing a plan or goals, ${partial} with eval goals not on the plan, ${review} to review, ${count('noeval')} not evaluated yet.`
+        const dueN = state.rows.filter(reviewDue).length;
+        setStatus(`${state.rows.length} on the ${disc} caseload: ${missing} missing a plan or goals, ${partial} with eval goals not on the plan, ${review} to review, ${count('noeval')} not evaluated yet, ${dueN} plan(s) due their weekly review.`
+          + (dueN && !names().length ? " (Couldn't tell your name on WellSky's reviews, so every plan shows as due until your first review.)" : '')
           + (stats.failed ? ` ${stats.failed} read(s) failed (${stats.err}).` : ''), !!stats.failed);
       } catch (e) {
         setStatus(e.message, true);
@@ -214,7 +246,7 @@
     }
 
     // ---------- fill WellSky's Add Problem window (bridge.js, page world) ----------
-    const EV = 'wwp:poc3:';
+    const EV = 'wwp:poc4:';
     const ping = (ms = 500) => new Promise(resolve => {
       const on = () => { clearTimeout(t); document.removeEventListener(EV + 'pong', on); resolve(true); };
       const t = setTimeout(() => { document.removeEventListener(EV + 'pong', on); resolve(false); }, ms);
@@ -226,7 +258,7 @@
       await chrome.runtime.sendMessage({ type: 'wwp:injectPoc' }).catch(() => null);
       return ping(1000);
     }
-    let filling = false, run = null; // run: the Fill all in progress
+    let filling = false, run = null, reviewRun = null; // the Fill all / Review all in progress
     document.addEventListener(EV + 'status', e => {
       try { const d = JSON.parse(e.detail); if (filling && d.msg) { setStatus(d.msg, d.err); ctx.toast(d.msg, d.err); } } catch { /* not ours */ }
     });
@@ -319,6 +351,59 @@
       }
     }
 
+    // Review all (Jake, 12/22): each plan shown that this user hasn't reviewed this week (Mon-Sun):
+    // open it, Review > Review Plan of Care > Yes, check the review is there, close the chart.
+    async function reviewAll() {
+      if (reviewRun) { reviewRun.stop = true; send(EV + 'stopReview', {}); return; }
+      if (filling || state.busy) return;
+      const list = shown().filter(reviewDue);
+      if (!list.length) return;
+      if (!await ensureBridge()) { setStatus("WellSky isn't answering the extension. Refresh the WellSky page (F5) and try again.", true); return; }
+      reviewRun = { stop: false }; filling = true; render();
+      const tally = { done: [], failed: [] };
+      try {
+        const { token } = await getSession();
+        for (let k = 0; k < list.length && !reviewRun.stop; k++) {
+          const r = list[k], label = `Reviewing ${r.p.name}'s plan of care (${k + 1} of ${list.length})…`;
+          setStatus(label);
+          const before = new Set((r.reviews || []).map(x => x.by + '|' + x.date));
+          const answer = once(EV + 'reviewed', 120000, { ok: false, error: 'WellSky took too long.' });
+          send(EV + 'review', { lv6: state.facility, account: r.acct, mrn: r.p.mrn || '', label });
+          const out = await answer;
+          if (out.stopped && !out.ok) break;
+          if (!out.ok) { tally.failed.push(`${r.p.name} (${out.error})`); continue; }
+          // The review shows up in HOHPDCPI a moment later; learn the user's name from it if needed.
+          let ok = false;
+          for (let t = 0; t < 6 && !ok; t++) {
+            await new Promise(x => setTimeout(x, t ? 1000 : 500));
+            try {
+              const rv = await json('/Interactant/get/HOHPDCPI', P.buildReviewsBody({ userId: state.userId, token, facility: state.facility, account: r.acct, from: CL.addDays(today(), -42), to: today() }));
+              if (!rv.ok) continue;
+              r.reviews = P.parseReviews(rv.text);
+              const fresh = r.reviews.filter(x => x.date === Number(today()) && !before.has(x.by + '|' + x.date));
+              if (!names().length && fresh.length === 1) { state.reviewName = fresh[0].by; ctx.prefs.set('poc', { ...prefsNow(), reviewName: state.reviewName }); }
+              ok = !!reviewOf(r).done || fresh.length > 0;
+            } catch { /* try again */ }
+          }
+          render();
+          if (!ok) { tally.failed.push(`${r.p.name} (the review didn't show up; chart left open)`); continue; }
+          tally.done.push(r.p.name);
+          const closed = once(EV + 'closed', 4000, { ok: false });
+          send(EV + 'closeChart', { lv6: state.facility, account: r.acct, mrn: r.p.mrn || '' });
+          await closed;
+          await new Promise(x => setTimeout(x, 600));
+          if (out.stopped) break;
+        }
+      } catch (e) { tally.failed.push(e.message); }
+      finally {
+        const stopped = reviewRun.stop;
+        reviewRun = null; filling = false;
+        const msg = `Review ${stopped ? 'stopped' : 'done'}: ${tally.done.length} reviewed` + (tally.failed.length ? `. Not reviewed: ${tally.failed.join('; ')}` : '') + '.';
+        setStatus(msg, !!tally.failed.length); ctx.toast(msg, !!tally.failed.length);
+        render();
+      }
+    }
+
     async function copy(i) {
       const r = state.rows[i];
       const text = r && r.evalInfo && P.goalsText(r.evalInfo.goals);
@@ -330,7 +415,7 @@
     (async () => {
       try { const cl = await ctx.prefs.get('caseload'); if (cl && cl.typePref) state.typePref = cl.typePref; } catch { /* default */ }
       const p = await ctx.prefs.get('poc').catch(() => null);
-      if (p) Object.assign(state, { onlyNeeds: p.onlyNeeds ?? true, onlyMine: !!p.onlyMine, typePref: p.typePref || state.typePref });
+      if (p) Object.assign(state, { onlyNeeds: p.onlyNeeds ?? true, onlyMine: !!p.onlyMine, typePref: p.typePref || state.typePref, reviewName: p.reviewName || '' });
       // PT or OT: the signed-in user's discipline (PTA -> PT, COTA -> OT), else the Caseload tab's choice.
       try {
         const u = await ctx.user(), cl = await ctx.prefs.get('caseload');
@@ -343,7 +428,8 @@
       $('[name=onlyNeeds]').checked = state.onlyNeeds;
       $('[name=onlyMine]').checked = state.onlyMine;
     })();
-    const savePrefs = () => ctx.prefs.set('poc', { onlyNeeds: state.onlyNeeds, onlyMine: state.onlyMine, typePref: state.typePref });
+    const prefsNow = () => ({ onlyNeeds: state.onlyNeeds, onlyMine: state.onlyMine, typePref: state.typePref, reviewName: state.reviewName });
+    const savePrefs = () => ctx.prefs.set('poc', prefsNow());
 
     view.addEventListener('submit', e => { e.preventDefault(); refresh(); });
     view.addEventListener('change', e => {
@@ -357,6 +443,7 @@
     });
     view.addEventListener('click', e => {
       if (e.target.closest('.poc-fillall')) { fillAll(); return; }
+      if (e.target.closest('.poc-reviewall')) { reviewAll(); return; }
       const f = e.target.closest('[data-fill]');
       if (f) { fillOne(+f.dataset.fill); return; }
       const c = e.target.closest('[data-copy]');
