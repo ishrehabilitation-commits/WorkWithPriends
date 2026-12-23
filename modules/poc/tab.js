@@ -43,9 +43,9 @@
         </table>
         <p class="poc-legend">Every patient with a PT eval needs an open <b>${esc(P.DISCIPLINES.PT.title)}</b> problem on the Plan of Care
           (OT: <b>${esc(P.DISCIPLINES.OT.title)}</b>),
-          with goals built from the eval (LTGs only, except IRF patients also get STGs): sitting and standing balance (dynamic, else static: STG one step up, LTG two, up to G+), and each GG item
+          with goals built from the eval (LTGs only, except IRF patients also get STGs): sitting and standing balance (dynamic, else static: STG one step up, LTG four, up to G+), activity tolerance from the Endurance box (LTG four steps up, up to NORMAL), and each GG item
           below its Discharge Goal (LTG = the discharge goal, STG = one level above admission), with one gait and one wheelchair goal (the farthest).
-          Click a row to see each goal and copy them. <b>Fill in WellSky</b> (no problem yet) opens Plan of Care and fills WellSky's
+          Click a row to see each goal and copy them; before the plan exists, untick any goal you don't want filled in. <b>Fill in WellSky</b> (no problem yet) opens Plan of Care and fills WellSky's
           Add Problem window: the problem dated the eval, each STG (IRF only, target +7 days) and LTG (target +30 days) reviewed with Patient, and the
           interventions for the therapist and assistant. It stops there: check it and press <b>Add</b> yourself.
           <b>Fill all in WellSky</b> does the same for each patient shown, in room order: after you press Add it closes that chart and opens the next.
@@ -100,14 +100,21 @@
       const flags = r.status ? r.status.flags.filter(f => f.severity === 'review' || f.code === 'NO_GOALS') : [];
       return flags.map(f => `<span class="${f.severity === 'missing' ? 'poc-bad' : 'poc-warn'}">${esc(f.msg)}</span>`).join('<br>');
     }
+    // Goals the therapist unticked stay out of the fill (Jake, 12/23); per row, until the list reloads.
+    const picked = r => r.evalInfo && P.pickGoals(r.evalInfo.goals, r.skip);
+    const fillable = r => P.canFill(r.evalInfo && { ...r.evalInfo, goals: picked(r) }, r.status);
     function details(r) {
       const g = r.evalInfo && r.evalInfo.goals;
       const parts = [];
       if (g && (g.stg.length || g.ltg.length)) {
-        const list = (label, items) => items.length ? `<div class="poc-glabel">${label}</div><ol>${items.map(x =>
-          `<li class="${x.onPlan ? 'on' : 'off'}">${x.onPlan ? '✓' : '✗'} ${esc(x.text)}</li>`).join('')}</ol>` : '';
+        // Before the plan exists, each goal has a tick box: unticked goals aren't filled in.
+        const pick = P.canFill(r.evalInfo, r.status), i = state.rows.indexOf(r);
+        const list = (label, items) => items.length ? `<div class="poc-glabel">${label}</div><ol>${items.map(x => pick
+          ? `<li class="poc-pick"><label><input type="checkbox" data-goal="${i}" data-text="${esc(x.text)}"${r.skip && r.skip.has(x.text) ? '' : ' checked'}> ${esc(x.text)}</label></li>`
+          : `<li class="${x.onPlan ? 'on' : 'off'}">${x.onPlan ? '✓' : '✗'} ${esc(x.text)}</li>`).join('')}</ol>` : '';
         const c = r.cmp || P.compareGoals(g, []);
         parts.push(list('STG', c.stg) + list('LTG', c.ltg));
+        if (pick) parts.push('<p class="poc-muted">Untick a goal to leave it out of Fill in WellSky and Fill all.</p>');
         parts.push(`<button type="button" data-copy="${state.rows.indexOf(r)}" title="Copies the STG and LTG, numbered, to paste into WellSky">Copy goals</button>`);
       }
       if (g && g.error) parts.push(`<p class="poc-warn">${esc(g.error)}</p>`);
@@ -122,7 +129,7 @@
     function render() {
       const hd = view.querySelector('.poc-evalhd'); if (hd) hd.textContent = `${state.disc} eval`;
       const rows = shown();
-      const todo = rows.filter(r => P.canFill(r.evalInfo, r.status)).length, fa = $('.poc-fillall');
+      const todo = rows.filter(fillable).length, fa = $('.poc-fillall');
       fa.hidden = !todo && !run; fa.disabled = state.busy || (filling && !run);
       fa.textContent = run ? 'Stop the fill run' : `Fill all in WellSky (${todo})`;
       const due = rows.filter(reviewDue).length, ra = $('.poc-reviewall');
@@ -142,7 +149,7 @@
         return `<tr class="poc-row${open ? ' open' : ''}" data-row="${i}">
             <td>${esc(String(r.p.room || '').slice(-4))}</td><td>${esc(r.p.name)}</td><td>${ev}</td>
             <td>${planCell(r)}</td><td>${goalsCell(r)}</td><td class="poc-review">${reviewCell(r)}</td>
-            <td>${P.canFill(r.evalInfo, r.status) ? `<button type="button" data-fill="${i}" title="Opens Plan of Care and fills WellSky's Add Problem window from the eval. You review and press Add.">Fill in WellSky</button>` : ''}</td></tr>`
+            <td>${fillable(r) ? `<button type="button" data-fill="${i}" title="Opens Plan of Care and fills WellSky's Add Problem window from the eval. You review and press Add.">Fill in WellSky</button>` : ''}</td></tr>`
           + (open ? `<tr class="poc-detail"><td></td><td colspan="6">${details(r)}</td></tr>` : '');
       }).join('');
     }
@@ -282,7 +289,7 @@
       // Someone may have added it since the list loaded.
       if (await recheck(r)) return { ok: false, present: true, error: `${r.p.name} already has a ${r.disc} plan of care. Nothing was filled.` };
       if (!await ensureBridge()) throw new Error("WellSky isn't answering the extension. Refresh the WellSky page (F5) and try again.");
-      const detail = { lv6: state.facility, account: r.acct, mrn: r.p.mrn || '', ...P.fillPlan(r.evalInfo.note.date, r.evalInfo.goals, r.disc, CL.ymd(new Date())) };
+      const detail = { lv6: state.facility, account: r.acct, mrn: r.p.mrn || '', ...P.fillPlan(r.evalInfo.note.date, picked(r), r.disc, CL.ymd(new Date())) };
       const done = once(EV + 'filled', 180000, { ok: false, error: 'WellSky took too long. Check the Plan of Care window.' });
       ctx.hide();
       send(EV + 'fill', detail);
@@ -291,7 +298,7 @@
     }
     async function fillOne(i) {
       const r = state.rows[i];
-      if (!r || filling || !P.canFill(r.evalInfo, r.status)) return;
+      if (!r || filling || !fillable(r)) return;
       filling = true; render();
       try {
         const out = await fillRow(r);
@@ -307,7 +314,7 @@
     async function fillAll() {
       if (run) { run.stop = true; send(EV + 'stopWait', {}); return; }
       if (filling || state.busy) return;
-      const list = shown().filter(r => P.canFill(r.evalInfo, r.status));
+      const list = shown().filter(fillable);
       if (!list.length) return;
       run = { stop: false };
       filling = true; render();
@@ -406,7 +413,7 @@
 
     async function copy(i) {
       const r = state.rows[i];
-      const text = r && r.evalInfo && P.goalsText(r.evalInfo.goals);
+      const text = r && r.evalInfo && P.goalsText(picked(r));
       if (!text) return;
       try { await navigator.clipboard.writeText(text); ctx.toast(`${r.p.name}: goals copied.`); }
       catch { ctx.toast("Couldn't copy to the clipboard.", true); }
@@ -434,6 +441,12 @@
     view.addEventListener('submit', e => { e.preventDefault(); refresh(); });
     view.addEventListener('change', e => {
       const t = e.target;
+      if (t.dataset && t.dataset.goal != null) {
+        const r = state.rows[+t.dataset.goal]; if (!r) return;
+        r.skip = r.skip || new Set();
+        if (t.checked) r.skip.delete(t.dataset.text); else r.skip.add(t.dataset.text);
+        render(); return;
+      }
       if (t.name === 'onlyNeeds') state.onlyNeeds = t.checked;
       else if (t.name === 'onlyMine') state.onlyMine = t.checked;
       else if (t.name === 'disc') { state.disc = t.value; state.gen++; Object.assign(state, { rows: [], loaded: false }); setStatus(''); render(); return; }

@@ -180,8 +180,10 @@ picker in the header applies to every tab.
   Mobility Impairments** problem (HOHCPLNL, open items; matched by that text or
   problem number 39001), and how many of the eval's goals are on it. The goals
   are built from the eval's answers (HXHFORM R): sitting and standing balance
-  (dynamic when scored, else static; STG one step up, LTG two, capped at G+,
-  written like FAIR(-)), and each GG item below its Discharge Goal, in assist
+  (dynamic when scored, else static; STG one step up, LTG four, capped at G+,
+  written like FAIR(-)), activity tolerance from the free-text Endurance box
+  (PT 7808 / OT 7844: Trace, Poor(-) … Normal or T/P/F/G/N with +/-; STG one
+  step up, LTG four, capped at NORMAL), and each GG item below its Discharge Goal, in assist
   levels (DEPENDENT, MAX, MOD, MIN Assist, CGA, SBA, SUPERVISION, SETUP,
   MODIFIED INDEPENDENT, INDEPENDENT): an admission score starts at its lowest
   level, the STG is one level up (MAX Assist when admission is 88), and the LTG
