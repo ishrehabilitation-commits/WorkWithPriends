@@ -199,7 +199,9 @@ picker in the header applies to every tab.
   goals (eating, oral hygiene, toileting hygiene, wash upper body, plus balance)
   use the E81 eval, the problem **Occupational Therapy: ADL Impairments**,
   Classification Occupational Therapy and Occupational Therapist / Occupational
-  Therapist Assistant on each intervention. Duplicate PT problems and
+  Therapist Assistant on each intervention; OT's interventions drop Gait
+  Training and add ADL Training, Patient/Family Education and Therapeutic
+  Procedure. Duplicate PT problems and
   goals open past their target date are listed to review. Click a row for each
   goal marked on the plan or not, and **Copy goals**. When there's no PT
   problem yet, **Fill in WellSky** checks the plan again, opens the chart on
@@ -210,7 +212,11 @@ picker in the header applies to every tab.
   Therapeutic Activity, Neuromuscular Re-education, Gait Training, Manual
   Therapy, Group Therapy and Modalities for Physical Therapist and Physical
   Therapist Assistant. It never presses **Add**: review and press it yourself
-  (that's when WellSky saves, HOHCPLN). Page events are `wwp:poc2:*` (bump with
+  (that's when WellSky saves, HOHCPLN). **Fill all in WellSky** does this for
+  each patient shown that needs it, in room order. A bar over WellSky names the
+  patient. Once you press Add and the plan shows up, it closes that chart and
+  opens the next. Closing without Add, or **Skip patient**, leaves the chart open
+  and moves on; **Stop** ends the run. Page events are `wwp:poc3:*` (bump with
   every `bridge.js` change). Tests:
   `node --test modules/poc/test/*.test.js`.
 
