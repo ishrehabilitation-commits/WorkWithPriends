@@ -43,7 +43,7 @@
         </table>
         <p class="poc-legend">Every patient with a PT eval needs an open <b>${esc(P.DISCIPLINES.PT.title)}</b> problem on the Plan of Care
           (OT: <b>${esc(P.DISCIPLINES.OT.title)}</b>),
-          with goals built from the eval (LTGs only, except IRF patients also get STGs): sitting and standing balance (dynamic, else static: STG one step up, LTG four, up to G+), activity tolerance from the Endurance box (LTG four steps up, up to NORMAL), and each GG item
+          with goals built from the eval (LTGs only, except IRF patients also get STGs): sitting and standing balance (dynamic, else static: STG one step up, LTG four, up to NORMAL = G+), activity tolerance from the Endurance box (LTG four steps up, up to NORMAL), and each GG item
           below its Discharge Goal (LTG = the discharge goal, STG = one level above admission), with one gait and one wheelchair goal (the farthest).
           Click a row to see each goal and copy them; before the plan exists, untick any goal you don't want filled in. <b>Fill in WellSky</b> (no problem yet) opens Plan of Care and fills WellSky's
           Add Problem window: the problem dated the eval, each STG (IRF only, target +7 days) and LTG (target +30 days) reviewed with Patient, and the
