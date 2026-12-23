@@ -274,24 +274,25 @@
    * -> { found, stg[], ltg[], skipped: [{ item, why }], error }
    */
   function buildGoals(resp, disc = 'PT') {
-    const res = { found: false, stg: [], ltg: [], skipped: [], error: null };
+    const res = { found: false, stg: [], ltg: [], skipped: [], items: [], error: null };
     let qs;
     try { qs = evalQuestions(resp); } catch (e) { res.error = "Couldn't read the eval: " + e.message; return res; }
     // Weekly Team Conference questions have their own numbers, but keep to the eval's own categories anyway.
     qs = qs.filter(q => !/weekly team conference/i.test(q.cat));
     const byNum = new Map();
     for (const q of qs) if (q.n != null && !byNum.has(q.n)) byNum.set(q.n, q);
-    const add = (item, r) => {
+    const add = (item, r, key) => {
       if (r.skip) { res.skipped.push({ item, why: r.skip }); return; }
+      if (key) res.items.push(key); // which items got goals (fillPlan: Gait Training only with a walk goal)
       if (r.stg) res.stg.push(r.stg);
       res.ltg.push(r.ltg);
     };
     add('Sitting balance', balanceGoal(qs, 'Sitting', disc));
     add('Standing balance', balanceGoal(qs, 'Standing', disc));
     for (const key of GOAL_ITEMS[disc] || []) {
-      if (DISTANCE[key]) { add(DISTANCE[key].name, distanceGoal(byNum, key)); continue; }
+      if (DISTANCE[key]) { add(DISTANCE[key].name, distanceGoal(byNum, key), key); continue; }
       const q = byNum.get(GG[key].q);
-      add(q ? q.label.split(':')[0] : key, ggGoal(byNum, key));
+      add(q ? q.label.split(':')[0] : key, ggGoal(byNum, key), key);
     }
     res.found = res.stg.length + res.ltg.length > 0;
     if (!res.found) res.error = 'No goals could be built from the eval (nothing scored below its goal).';
@@ -387,7 +388,8 @@
       problem: D.title, classification: D.classification, reviewedWith: D.reviewedWith, effective: eff,
       stg: goals.stg.map(text => ({ text, target: t.stg })),
       ltg: goals.ltg.map(text => ({ text, target: t.ltg })),
-      interventions: D.interventions.slice(), disciplines: D.disciplines.slice(),
+      // Jake, 12/22: no Gait Training when the eval gave no walking goal.
+      interventions: D.interventions.filter(iv => iv !== 'Gait Training' || !goals.items || goals.items.includes('walk')), disciplines: D.disciplines.slice(),
       classificationCodes: D.classificationCodes.slice(), disciplineCodes: D.disciplineCodes.map(c => c.slice()),
     };
   }

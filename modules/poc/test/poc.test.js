@@ -266,3 +266,14 @@ test('target dates are never today or earlier', () => {
   const f = P.fillPlan(20261215, { stg: ['a'], ltg: ['b'] }, 'PT', 20261222);
   assert.equal(f.stg[0].target, '20261223');
 });
+
+test('Gait Training is an intervention only when there is a walking goal', () => {
+  const walk = P.buildGoals(evalForm({ gg: { walk50: ['01', '03'] } }), 'PT');
+  assert.ok(walk.items.includes('walk'));
+  assert.ok(P.fillPlan(20261222, walk, 'PT', 20261222).interventions.includes('Gait Training'));
+  const noWalk = P.buildGoals(evalForm({ gg: { sitStand: ['02', '04'] } }), 'PT');
+  assert.ok(!noWalk.items.includes('walk'));
+  const iv = P.fillPlan(20261222, noWalk, 'PT', 20261222).interventions;
+  assert.ok(!iv.includes('Gait Training'));
+  assert.equal(iv.length, 6);
+});

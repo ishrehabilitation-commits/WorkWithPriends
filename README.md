@@ -203,7 +203,8 @@ picker in the header applies to every tab.
   WellSky's own Add Problem window (`bridge.js`): the problem dated the eval,
   Classification Physical Therapy, each STG (target +7 days) and LTG (target +30
   days) reviewed with Patient, and Therapeutic Exercise,
-  Therapeutic Activity, Neuromuscular Re-education, Gait Training, Manual
+  Therapeutic Activity, Neuromuscular Re-education, Gait Training (only with a
+  walking goal), Manual
   Therapy, Group Therapy and Modalities for Physical Therapist and Physical
   Therapist Assistant. It never presses **Add**: review and press it yourself
   (that's when WellSky saves, HOHCPLN). **Fill all in WellSky** does this for
