@@ -187,7 +187,10 @@ picker in the header applies to every tab.
   level, the STG is one level up (MAX Assist when admission is 88), and the LTG
   is the discharge goal's highest level. Gait and wheelchair get one STG/LTG
   pair each: the LTG at the farthest distance with a goal, the STG one level up
-  from the farthest distance scored, halfway to the LTG distance. Each goal
+  from the farthest distance scored, halfway to the LTG distance. An item
+  already independent (06) at admission gets no goal, except gait: anyone
+  already walking 150 ft (any score 01-06) gets STG 350 ft one level up
+  (INDEPENDENT if already independent) and LTG 1000 ft. Each goal
   starts "Patient will" and ends with the item's functional reason. Targets are
   eval +7 / +30 days, never today or earlier (then tomorrow / a week out). OT
   goals (eating, oral hygiene, toileting hygiene, wash upper body, plus balance)

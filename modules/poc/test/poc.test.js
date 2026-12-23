@@ -277,3 +277,28 @@ test('Gait Training is an intervention only when there is a walking goal', () =>
   assert.ok(!iv.includes('Gait Training'));
   assert.equal(iv.length, 6);
 });
+
+test('already independent: no goal, except gait goes farther (Jake, 12/22)', () => {
+  const g = P.buildGoals(evalForm({ gg: { roll: ['06', '06'], sitLie: ['06', '06'], sitStand: ['04', '06'],
+    walk10: ['06', '06'], walk50: ['06', '06'], walk150: ['06', '06'] } }));
+  assert.ok(!g.ltg.some(t => /roll|lying flat/.test(t)));
+  assert.ok(g.skipped.some(x => x.why === 'already independent'));
+  assert.ok(g.ltg.some(t => /standing position/.test(t)));
+  const walk = t => t.filter(x => /^Patient will walk/.test(x));
+  assert.deepEqual(walk(g.stg), ['Patient will walk at least 350 feet with INDEPENDENT to improve ability to perform functional mobility independently.']);
+  assert.deepEqual(walk(g.ltg), ['Patient will walk at least 1000 feet with INDEPENDENT to improve ability to perform functional mobility independently.']);
+});
+
+test('already walking 150 ft, even with MAX Assist: STG 350 ft, LTG 1000 ft', () => {
+  const g = P.buildGoals(evalForm({ gg: { walk10: ['02', '04'], walk50: ['02', '04'], walk150: ['02', '04'] } }));
+  assert.deepEqual(g.stg, ['Patient will walk at least 350 feet with MOD Assist to improve ability to perform functional mobility independently.']);
+  assert.deepEqual(g.ltg, ['Patient will walk at least 1000 feet with SUPERVISION to improve ability to perform functional mobility independently.']);
+  const sba = P.buildGoals(evalForm({ gg: { walk150: ['04', '06'] } }));
+  assert.match(sba.stg[0], /350 feet with SBA/);
+  assert.match(sba.ltg[0], /1000 feet with INDEPENDENT/);
+});
+
+test('wheelchair already independent at its farthest distance: no goal', () => {
+  const g = P.buildGoals(evalForm({ gg: { wheel50: ['06', '06'], wheel150: ['06', '06'] } }));
+  assert.ok(!g.ltg.some(t => /wheel/.test(t)));
+});
