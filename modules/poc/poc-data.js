@@ -203,6 +203,8 @@
     if (!q) return { skip: 'not on this eval' };
     const adm = ggLevel(q.picked), goal = g ? ggLevel(g.picked) : null;
     if (adm == null && !q.picked) return { skip: 'admission is blank' };
+    // Jake, 12/22: already independent (06) now means no goal, whatever the discharge goal says.
+    if (adm === 6) return { skip: 'already independent' };
     if (goal == null) return { skip: g && g.picked ? `discharge goal is ${ggCode(g.picked)}` : 'no discharge goal' };
     const start = adm == null ? null : lowest(adm), end = highest(goal);
     if (start != null && end <= start) return { skip: 'already at its discharge goal' };
@@ -225,11 +227,21 @@
   //  STG: from the farthest distance scored 01-06 at admission, one level up, halfway (to the
   //  nearest 25 ft) to the LTG distance; at the LTG distance when it's no farther. With nothing
   //  scored (all 88), MAX Assist at the shortest distance with a goal.
+  //  Already walking 150 ft at any level (01-06; Jake, 12/22): STG at 350 ft one level up (INDEPENDENT
+  //  when already independent), LTG at 1000 ft at the 150 ft goal's level (else its admission level).
   const feetText = (mode, n) => `${mode} at least ${n} feet${n === 50 ? ' and make two turns' : ''}`;
+  const LONG_WALK = { stg: 350, ltg: 1000 };
   function distanceGoal(byNum, mode) {
     const D = DISTANCE[mode];
     const items = D.keys.map(k => ({ k, feet: GG[k].feet, q: byNum.get(GG[k].q), g: byNum.get(GG[k].goal) })).filter(x => x.q);
     if (!items.length) return { skip: 'not on this eval' };
+    const w150 = mode === 'walk' && items.find(x => x.feet === 150), a150 = w150 ? ggLevel(w150.q.picked) : null;
+    if (a150 != null) {
+      const g150 = w150.g && ggLevel(w150.g.picked);
+      const end = a150 === 6 ? highest(6) : highest(g150 != null ? g150 : a150);
+      const st = a150 === 6 ? highest(6) : Math.min(lowest(a150) + 1, end);
+      return { stg: say(feetText(mode, LONG_WALK.stg), st, D.why), ltg: say(feetText(mode, LONG_WALK.ltg), end, D.why) };
+    }
     const withGoal = items.filter(x => x.g && ggLevel(x.g.picked) != null);
     if (!withGoal.length) return { skip: items.every(x => !x.q.picked) ? 'not scored' : 'no discharge goal' };
     const far = withGoal[withGoal.length - 1], end = highest(ggLevel(far.g.picked));
@@ -241,6 +253,8 @@
       if (MAX_ASSIST < end || near.feet < far.feet) out.stg = say(feetText(mode, near.feet), MAX_ASSIST, D.why);
       return out;
     }
+    // Already independent at the farthest distance (wheelchair): no goal.
+    if (ggLevel(base.q.picked) === 6 && base.feet >= far.feet) return { skip: 'already independent' };
     const start = lowest(ggLevel(base.q.picked)), lvl = start + 1;
     if (far.feet > base.feet) {
       const feet = Math.max(25, Math.round((base.feet + far.feet) / 2 / 25) * 25);
@@ -274,24 +288,25 @@
    * -> { found, stg[], ltg[], skipped: [{ item, why }], error }
    */
   function buildGoals(resp, disc = 'PT') {
-    const res = { found: false, stg: [], ltg: [], skipped: [], error: null };
+    const res = { found: false, stg: [], ltg: [], skipped: [], items: [], error: null };
     let qs;
     try { qs = evalQuestions(resp); } catch (e) { res.error = "Couldn't read the eval: " + e.message; return res; }
     // Weekly Team Conference questions have their own numbers, but keep to the eval's own categories anyway.
     qs = qs.filter(q => !/weekly team conference/i.test(q.cat));
     const byNum = new Map();
     for (const q of qs) if (q.n != null && !byNum.has(q.n)) byNum.set(q.n, q);
-    const add = (item, r) => {
+    const add = (item, r, key) => {
       if (r.skip) { res.skipped.push({ item, why: r.skip }); return; }
+      if (key) res.items.push(key); // which items got goals (fillPlan: Gait Training only with a walk goal)
       if (r.stg) res.stg.push(r.stg);
       res.ltg.push(r.ltg);
     };
     add('Sitting balance', balanceGoal(qs, 'Sitting', disc));
     add('Standing balance', balanceGoal(qs, 'Standing', disc));
     for (const key of GOAL_ITEMS[disc] || []) {
-      if (DISTANCE[key]) { add(DISTANCE[key].name, distanceGoal(byNum, key)); continue; }
+      if (DISTANCE[key]) { add(DISTANCE[key].name, distanceGoal(byNum, key), key); continue; }
       const q = byNum.get(GG[key].q);
-      add(q ? q.label.split(':')[0] : key, ggGoal(byNum, key));
+      add(q ? q.label.split(':')[0] : key, ggGoal(byNum, key), key);
     }
     res.found = res.stg.length + res.ltg.length > 0;
     if (!res.found) res.error = 'No goals could be built from the eval (nothing scored below its goal).';
@@ -387,7 +402,8 @@
       problem: D.title, classification: D.classification, reviewedWith: D.reviewedWith, effective: eff,
       stg: goals.stg.map(text => ({ text, target: t.stg })),
       ltg: goals.ltg.map(text => ({ text, target: t.ltg })),
-      interventions: D.interventions.slice(), disciplines: D.disciplines.slice(),
+      // Jake, 12/22: no Gait Training when the eval gave no walking goal.
+      interventions: D.interventions.filter(iv => iv !== 'Gait Training' || !goals.items || goals.items.includes('walk')), disciplines: D.disciplines.slice(),
       classificationCodes: D.classificationCodes.slice(), disciplineCodes: D.disciplineCodes.map(c => c.slice()),
     };
   }
