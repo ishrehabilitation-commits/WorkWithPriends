@@ -443,6 +443,10 @@
     return 'ok';
   }
   const needsSomething = s => s !== 'ok';
+  // Jake, 12/23 (from staff): only IRF patients get STGs; everyone else (LTAC) gets LTGs only, PT and OT.
+  // census type 'Rehab' = IRF (caseload-data.js typeMatch).
+  const isIrf = p => !!p && p.type === 'Rehab';
+  const goalsFor = (goals, irf) => (!goals || irf ? goals : { ...goals, stg: [] });
 
   /* ---------- weekly review (Jake, 12/22) ---------- */
   // Each plan of care is reviewed once a week, Monday to Sunday, by the therapist: Plan of Care >
@@ -475,7 +479,7 @@
     GG, GOAL_ITEMS, LEVELS, BALANCE_SCALE, balanceText, evalQuestions, ggLevel, ggGoal, distanceGoal, balanceGoal, buildGoals, targets,
     buildPlanBody, parsePlan, planStatus, compareGoals, goalsText, rowState, needsSomething, same,
     stgTarget, ltgTarget, canFill, fillPlan,
-    weekStart, buildReviewsBody, parseReviews, sameName, reviewWeek };
+    isIrf, goalsFor, weekStart, buildReviewsBody, parseReviews, sameName, reviewWeek };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WWPPoc = api;
 })(typeof self !== 'undefined' ? self : this);
