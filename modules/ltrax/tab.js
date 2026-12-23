@@ -14,6 +14,7 @@
   };
   const COLORS = { ready: '#3b6fa3', done: '#2e7a4c', already: '#2e7a4c', incomplete: '#b26a00', error: '#b2412f' };
 
+  const LTRAX_URL = 'https://www.ltrax.com/';
   WWP.addTab({ id: 'ltrax', label: 'LTRAX sync', init });
 
   function init(view, ctx) {
@@ -24,7 +25,7 @@
         <button type="button" data-a="apply" hidden>Fill selected in LTRAX</button>
         <label class="disch"><input type="checkbox" name="overwrite"> Overwrite LTRAX values that differ</label>
         <button type="button" data-a="reset">Clear</button>
-        <span class="hint">Open LTRAX in another tab, signed in, on the launch screen.</span>
+        <span class="hint"><a class="ltrax-open" href="${LTRAX_URL}" target="_blank" rel="noopener">Open LTRAX</a> in another tab, sign in and leave it on the launch screen.</span>
       </form>
       <p class="status" role="status"></p>
       <div class="view ltrax-list"><p class="empty">Find patients to check which LTRAX Funct tabs can be filled from WellSky.</p></div>`;
@@ -69,7 +70,11 @@
       ctx.setCount(state.patients.filter(p => p.status === 'ready').length);
 
       if (!state.patients.length) {
-        if (state.phase !== 'idle') list.innerHTML = '';
+        // No LTRAX tab yet (Jake, 12/23): offer to open it rather than only saying so.
+        if (state.phase === 'error' && /No LTRAX tab/i.test(state.error || '')) {
+          list.innerHTML = `<p class="empty"><a class="ltrax-open ltrax-open-btn" href="${LTRAX_URL}" target="_blank" rel="noopener">Open LTRAX in a new tab</a>
+            Sign in, leave it on the launch screen, then press Find patients again.</p>`;
+        } else if (state.phase !== 'idle') list.innerHTML = '';
         return;
       }
       list.innerHTML = state.patients.map(p => {
