@@ -22,12 +22,13 @@
 
   function init(view, ctx) {
     const { esc } = ctx;
-    const state = { busy: false, rows: [], facility: null, gen: 0, onlyNeeds: true, onlyMine: false, typePref: 'ltac', disc: 'PT', open: new Set(), userId: '', names: new Set(), reviewName: '' };
+    const state = { busy: false, rows: [], facility: null, gen: 0, onlyNeeds: true, onlyMine: false, typePref: 'ltac', disc: 'PT', open: new Set(), ivs: { PT: null, OT: null }, userId: '', names: new Set(), reviewName: '' };
     view.classList.add('poc');
     view.innerHTML = `
       <form class="controls">
         <button type="submit" class="primary">Check plans of care</button>
         <button type="button" class="poc-reviewall" hidden title="Marks each plan of care shown as reviewed in WellSky (Review > Review Plan of Care > Yes), once a week Monday to Sunday. Skips plans you already reviewed this week.">Review all</button>
+        <button type="button" class="poc-ivbtn" title="Choose which interventions Fill in WellSky and Fill all add, for this discipline">Interventions</button>
         <button type="button" class="poc-fillall" hidden title="Fills each patient shown that has eval goals and no plan yet, one at a time. Waits for you to press Add in WellSky, closes that chart, then opens the next.">Fill all in WellSky</button>
         <label>Discipline <select name="disc"><option value="PT">PT</option><option value="OT">OT</option></select></label>
         <label>Patients <select name="typePref"><option value="ltac">LTAC</option><option value="irf">IRF</option><option value="both">Both</option></select></label>
@@ -35,6 +36,19 @@
         <label class="disch"><input type="checkbox" name="onlyMine"> Only evals I wrote</label>
         <span class="poc-who"></span>
       </form>
+      <dialog class="poc-ivdlg">
+        <form method="dialog">
+          <div class="poc-glabel"></div>
+          <div class="poc-ivlist"></div>
+          <p class="poc-ivmsg poc-warn" hidden>Pick at least one intervention.</p>
+          <div class="poc-ivbar">
+            <button type="button" data-iv="all">Select all</button>
+            <button type="button" data-iv="none">Deselect all</button>
+            <button type="submit" value="ok" class="primary">Done</button>
+            <button type="submit" value="cancel">Cancel</button>
+          </div>
+        </form>
+      </dialog>
       <p class="status" role="status"></p>
       <div class="view">
         <table class="poc-list">
@@ -43,7 +57,7 @@
         </table>
         <p class="poc-legend">Every patient with a PT eval needs an open <b>${esc(P.DISCIPLINES.PT.title)}</b> problem on the Plan of Care
           (OT: <b>${esc(P.DISCIPLINES.OT.title)}</b>),
-          with goals built from the eval (LTGs only, except IRF patients also get STGs): sitting and standing balance (dynamic, else static: STG one step up, LTG four, up to G+), activity tolerance from the Endurance box (LTG four steps up, up to NORMAL), and each GG item
+          with goals built from the eval (LTGs only, except IRF patients also get STGs): sitting and standing balance (dynamic, else static: STG one step up, LTG four, up to NORMAL = G+), activity tolerance from the Endurance box (LTG four steps up, up to NORMAL), and each GG item
           below its Discharge Goal (LTG = the discharge goal, STG = one level above admission), with one gait and one wheelchair goal (the farthest).
           Click a row to see each goal and copy them; before the plan exists, untick any goal you don't want filled in. <b>Fill in WellSky</b> (no problem yet) opens Plan of Care and fills WellSky's
           Add Problem window: the problem dated the eval, each STG (IRF only, target +7 days) and LTG (target +30 days) reviewed with Patient, and the
@@ -128,6 +142,8 @@
 
     function render() {
       const hd = view.querySelector('.poc-evalhd'); if (hd) hd.textContent = `${state.disc} eval`;
+      const all = P.DISCIPLINES[state.disc].interventions, on = P.chooseInterventions(all, state.ivs[state.disc]);
+      $('.poc-ivbtn').textContent = `${state.disc} interventions (${on.length} of ${all.length})`;
       const rows = shown();
       const todo = rows.filter(fillable).length, fa = $('.poc-fillall');
       fa.hidden = !todo && !run; fa.disabled = state.busy || (filling && !run);
@@ -290,6 +306,8 @@
       if (await recheck(r)) return { ok: false, present: true, error: `${r.p.name} already has a ${r.disc} plan of care. Nothing was filled.` };
       if (!await ensureBridge()) throw new Error("WellSky isn't answering the extension. Refresh the WellSky page (F5) and try again.");
       const detail = { lv6: state.facility, account: r.acct, mrn: r.p.mrn || '', ...P.fillPlan(r.evalInfo.note.date, picked(r), r.disc, CL.ymd(new Date())) };
+      detail.interventions = P.chooseInterventions(detail.interventions, state.ivs[r.disc]);
+      if (!detail.interventions.length) return { ok: false, error: `${r.p.name}: none of your chosen interventions apply (Gait Training needs a walking goal). Pick more under ${r.disc} interventions.` };
       const done = once(EV + 'filled', 180000, { ok: false, error: 'WellSky took too long. Check the Plan of Care window.' });
       ctx.hide();
       send(EV + 'fill', detail);
@@ -411,6 +429,32 @@
       }
     }
 
+    // Interventions picker (Jake, 12/23): per discipline, saved in prefs; at least one stays ticked.
+    const dlg = $('.poc-ivdlg');
+    function openInterventions() {
+      const all = P.DISCIPLINES[state.disc].interventions, on = P.chooseInterventions(all, state.ivs[state.disc]);
+      dlg.querySelector('.poc-glabel').textContent = `${state.disc} interventions to add`;
+      dlg.querySelector('.poc-ivlist').innerHTML = all.map(iv =>
+        `<label><input type="checkbox" value="${esc(iv)}"${on.includes(iv) ? ' checked' : ''}> ${esc(iv)}</label>`).join('');
+      dlg.querySelector('.poc-ivmsg').hidden = true;
+      dlg.dataset.disc = state.disc;
+      if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', '');
+    }
+    const ticked = () => [...dlg.querySelectorAll('.poc-ivlist input:checked')].map(x => x.value);
+    const checkIvs = () => { const ok = ticked().length > 0; dlg.querySelector('.poc-ivmsg').hidden = ok; dlg.querySelector('button[value=ok]').disabled = !ok; };
+    dlg.addEventListener('click', e => {
+      const b = e.target.closest('[data-iv]'); if (!b) return;
+      dlg.querySelectorAll('.poc-ivlist input').forEach(x => { x.checked = b.dataset.iv === 'all'; });
+      checkIvs();
+    });
+    dlg.addEventListener('change', e => { e.stopPropagation(); checkIvs(); });
+    dlg.addEventListener('close', () => {
+      if (dlg.returnValue !== 'ok' || !ticked().length) return;
+      const all = P.DISCIPLINES[dlg.dataset.disc].interventions, on = ticked();
+      state.ivs[dlg.dataset.disc] = on.length === all.length ? null : on;
+      savePrefs(); render();
+    });
+
     async function copy(i) {
       const r = state.rows[i];
       const text = r && r.evalInfo && P.goalsText(picked(r));
@@ -422,7 +466,7 @@
     (async () => {
       try { const cl = await ctx.prefs.get('caseload'); if (cl && cl.typePref) state.typePref = cl.typePref; } catch { /* default */ }
       const p = await ctx.prefs.get('poc').catch(() => null);
-      if (p) Object.assign(state, { onlyNeeds: p.onlyNeeds ?? true, onlyMine: !!p.onlyMine, typePref: p.typePref || state.typePref, reviewName: p.reviewName || '' });
+      if (p) Object.assign(state, { onlyNeeds: p.onlyNeeds ?? true, onlyMine: !!p.onlyMine, typePref: p.typePref || state.typePref, reviewName: p.reviewName || '', ivs: { PT: null, OT: null, ...(p.ivs || {}) } });
       // PT or OT: the signed-in user's discipline (PTA -> PT, COTA -> OT), else the Caseload tab's choice.
       try {
         const u = await ctx.user(), cl = await ctx.prefs.get('caseload');
@@ -435,10 +479,10 @@
       $('[name=onlyNeeds]').checked = state.onlyNeeds;
       $('[name=onlyMine]').checked = state.onlyMine;
     })();
-    const prefsNow = () => ({ onlyNeeds: state.onlyNeeds, onlyMine: state.onlyMine, typePref: state.typePref, reviewName: state.reviewName });
+    const prefsNow = () => ({ onlyNeeds: state.onlyNeeds, onlyMine: state.onlyMine, typePref: state.typePref, reviewName: state.reviewName, ivs: state.ivs });
     const savePrefs = () => ctx.prefs.set('poc', prefsNow());
 
-    view.addEventListener('submit', e => { e.preventDefault(); refresh(); });
+    view.addEventListener('submit', e => { if (e.target.closest('.poc-ivdlg')) return; e.preventDefault(); refresh(); });
     view.addEventListener('change', e => {
       const t = e.target;
       if (t.dataset && t.dataset.goal != null) {
@@ -455,6 +499,8 @@
       savePrefs(); render();
     });
     view.addEventListener('click', e => {
+      if (e.target.closest('.poc-ivbtn')) { openInterventions(); return; }
+      if (e.target.closest('.poc-ivdlg')) return;
       if (e.target.closest('.poc-fillall')) { fillAll(); return; }
       if (e.target.closest('.poc-reviewall')) { reviewAll(); return; }
       const f = e.target.closest('[data-fill]');

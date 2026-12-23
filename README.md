@@ -186,10 +186,11 @@ picker in the header applies to every tab.
   Mobility Impairments** problem (HOHCPLNL, open items; matched by that text or
   problem number 39001), and how many of the eval's goals are on it. The goals
   are built from the eval's answers (HXHFORM R): sitting and standing balance
-  (dynamic when scored, else static; STG one step up, LTG four, capped at G+,
+  (dynamic when scored, else static; STG one step up, LTG four, capped at the
+  top step, GOOD(+) = NORMAL, written NORMAL; already GOOD(+) gets no goal;
   written like FAIR(-)), activity tolerance from the free-text Endurance box
   (PT 7808 / OT 7844: Trace, Poor(-) … Normal or T/P/F/G/N with +/-; STG one
-  step up, LTG four, capped at NORMAL), and each GG item below its Discharge Goal, in assist
+  step up, LTG four, capped at NORMAL, which counts the same as Good(+)), and each GG item below its Discharge Goal, in assist
   levels (DEPENDENT, MAX, MOD, MIN Assist, CGA, SBA, SUPERVISION, SETUP,
   MODIFIED INDEPENDENT, INDEPENDENT): an admission score starts at its lowest
   level, the STG is one level up (MAX Assist when admission is 88), and the LTG
@@ -218,7 +219,9 @@ picker in the header applies to every tab.
   walking goal), Manual
   Therapy, Group Therapy and Modalities for Physical Therapist and Physical
   Therapist Assistant. It never presses **Add**: review and press it yourself
-  (that's when WellSky saves, HOHCPLN). **Fill all in WellSky** does this for
+  (that's when WellSky saves, HOHCPLN). **PT/OT interventions** opens a picker
+  (Select all / Deselect all, at least one) for which interventions the fills add;
+  it's saved per discipline. **Fill all in WellSky** does this for
   each patient shown that needs it, in room order. A bar over WellSky names the
   patient. Once you press Add and the plan shows up, it closes that chart and
   opens the next. Closing without Add, or **Skip patient**, leaves the chart open

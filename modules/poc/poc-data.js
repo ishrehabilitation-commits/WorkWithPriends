@@ -171,7 +171,8 @@
   const BALANCE_SCALE = ['P-', 'P', 'P+', 'F-', 'F', 'F+', 'G-', 'G', 'G+'];
   const BALANCE_WORD = { P: 'POOR', F: 'FAIR', G: 'GOOD' };
   // "F-" -> "FAIR(-)", "G" -> "GOOD"
-  const balanceText = c => BALANCE_WORD[c[0]] + (c[1] ? `(${c[1]})` : '');
+  // G+ and NORMAL are the same top step (Jake, 12/23): goals that reach it read NORMAL.
+  const balanceText = c => (c === 'G+' ? 'NORMAL' : BALANCE_WORD[c[0]] + (c[1] ? `(${c[1]})` : ''));
 
   const qNum = q => {
     if (q.QuestionNumber != null && q.QuestionNumber !== '') return Number(q.QuestionNumber);
@@ -270,7 +271,8 @@
   }
 
   // Balance: dynamic when set, else static, else nothing; sitting and standing apart.
-  // STG one step up, LTG four steps up (Jake, 12/23: P- -> P -> P+ -> F- -> F), both capped at G+.
+  // STG one step up, LTG four steps up (Jake, 12/23: P- -> P -> P+ -> F- -> F), both capped at the
+  // top step, G+ = NORMAL (written NORMAL). Already G+: no goal.
   function balanceGoal(qs, which, disc = 'PT') {
     const find = kind => qs.find(q => new RegExp(`^${which}\\s*-\\s*${kind}\\s*:?$`, 'i').test(q.label));
     const code = q => { const m = q && /^\(\s*([PFG][+-]?)\s*\)/i.exec(q.picked); return m ? m[1].toUpperCase() : null; };
@@ -278,7 +280,7 @@
     const use = code(dyn) ? ['dynamic', code(dyn)] : code(stat) ? ['static', code(stat)] : null;
     if (!use) return { skip: 'not scored' };
     const [kind, c] = use, i = BALANCE_SCALE.indexOf(c), top = BALANCE_SCALE.length - 1;
-    if (i < 0 || i >= top) return { skip: `already ${c}` };
+    if (i < 0 || i >= top) return { skip: `already ${c === 'G+' ? 'GOOD(+)/NORMAL' : c}` };
     const w = which.toLowerCase(), why = (DISCIPLINES[disc] || DISCIPLINES.PT).balanceWhy(w);
     const say = lvl => `Patient will demonstrate ${w}-${kind} balance of ${balanceText(lvl)} ${why}.`;
     const ltgAt = Math.min(i + 4, top), out = { ltg: say(BALANCE_SCALE[ltgAt]) };
@@ -289,14 +291,15 @@
   // Activity tolerance from the eval's free-text "Endurance:" box (PT 7808, OT 7844; Jake, 12/23).
   // Written as words (Trace, Poor(-), Fair+ …) or letters (T, P-, F(+), G, N); the first one found counts.
   // STG one step up, LTG four steps up, capped at NORMAL. Goals use the long words: POOR(-).
-  const TOLERANCE_SCALE = ['T', 'P-', 'P', 'P+', 'F-', 'F', 'F+', 'G-', 'G', 'G+', 'N'];
+  // G+ and Normal are the same top step (Jake, 12/23), written NORMAL; already there means no goal.
+  const TOLERANCE_SCALE = ['T', 'P-', 'P', 'P+', 'F-', 'F', 'F+', 'G-', 'G', 'G+'];
   const TOL_WORD = { T: 'TRACE', P: 'POOR', F: 'FAIR', G: 'GOOD', N: 'NORMAL' };
-  const toleranceText = c => TOL_WORD[c[0]] + (c[1] ? `(${c[1]})` : '');
+  const toleranceText = c => (c === 'G+' ? 'NORMAL' : TOL_WORD[c[0]] + (c[1] ? `(${c[1]})` : ''));
   function toleranceLevel(text) {
     const t = String(text || ''), mod = '\\s*(?:\\(\\s*([+-])\\s*\\)|([+-])(?![\\w]))?';
     const word = new RegExp(`\\b(trace|poor|fair|good|normal)${mod}`, 'i').exec(t);
     const letter = new RegExp(`(?:^|[^A-Za-z0-9/])([TPFGN])(?![A-Za-z0-9/])${mod}`).exec(t);
-    const pickOf = m => { const c = m[1][0].toUpperCase(), sign = m[2] || m[3] || ''; return c === 'T' || c === 'N' ? c : c + sign; };
+    const pickOf = m => { const c = m[1][0].toUpperCase(), sign = m[2] || m[3] || ''; return c === 'T' ? c : c === 'N' ? 'G+' : c + sign; };
     const found = [word, letter].filter(Boolean).sort((a, b) => a.index - b.index)[0];
     return found ? pickOf(found) : null;
   }
@@ -306,7 +309,7 @@
     const c = toleranceLevel(q.text || q.picked);
     if (!c) return { skip: q.text ? 'no level found in the Endurance box' : 'Endurance box is blank' };
     const i = TOLERANCE_SCALE.indexOf(c), top = TOLERANCE_SCALE.length - 1;
-    if (i >= top) return { skip: 'already NORMAL' };
+    if (i >= top) return { skip: 'already GOOD(+)/NORMAL' };
     const why = (DISCIPLINES[disc] || DISCIPLINES.PT).toleranceWhy;
     const say = lvl => `Patient will demonstrate activity tolerance of ${toleranceText(lvl)} ${why}.`;
     const ltgAt = Math.min(i + 4, top), out = { ltg: say(TOLERANCE_SCALE[ltgAt]) };
@@ -456,6 +459,9 @@
   }
 
   // Text for the clipboard, to paste into WellSky's Add Free Form goal.
+  // The interventions the therapist picked in the tab (Jake, 12/23), in the plan's order.
+  // chosen: names to keep, or null/empty for all.
+  const chooseInterventions = (list, chosen) => (!chosen || !chosen.length ? list.slice() : list.filter(iv => chosen.includes(iv)));
   // The goals with the ones the therapist unticked left out (Jake, 12/23). skip: Set of goal texts.
   const pickGoals = (goals, skip) => (!goals || !skip || !skip.size ? goals
     : { ...goals, stg: goals.stg.filter(t => !skip.has(t)), ltg: goals.ltg.filter(t => !skip.has(t)) });
@@ -514,7 +520,7 @@
     GG, GOAL_ITEMS, LEVELS, BALANCE_SCALE, balanceText, evalQuestions, ggLevel, ggGoal, distanceGoal, balanceGoal, buildGoals, targets,
     buildPlanBody, parsePlan, planStatus, compareGoals, goalsText, rowState, needsSomething, same,
     stgTarget, ltgTarget, canFill, fillPlan,
-    isIrf, goalsFor, pickGoals, toleranceLevel, toleranceGoal, TOLERANCE_SCALE, weekStart, buildReviewsBody, parseReviews, sameName, reviewWeek };
+    isIrf, goalsFor, pickGoals, chooseInterventions, toleranceLevel, toleranceGoal, TOLERANCE_SCALE, weekStart, buildReviewsBody, parseReviews, sameName, reviewWeek };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WWPPoc = api;
 })(typeof self !== 'undefined' ? self : this);
