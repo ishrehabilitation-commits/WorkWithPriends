@@ -99,7 +99,13 @@
   }
 
   // Hooks for the walkthrough (modules/tour/tour.js).
-  const hooks = { open: [], close: [], replay: [], layout: [], count: [], job: [] };
+  const hooks = { open: [], close: [], replay: [], layout: [], count: [], job: [], report: [] };
+  // Each tab's latest corrections, for the Corrections tab: { [tabId]: { findings, at, note } }.
+  const reports = {};
+  function report(id, findings, note) {
+    reports[id] = { findings: findings || [], at: new Date().toISOString(), note: note || "" };
+    runHooks("report", id, reports[id]);
+  }
   const runHooks = (name, ...args) => hooks[name].forEach((fn) => { try { fn(...args); } catch (e) { console.warn("[WWP]", e); } });
 
   async function togglePanel(force) {
@@ -230,7 +236,7 @@
     view.dataset.module = id;
     modulesEl.appendChild(view);
 
-    const tab = { id, label, view, simpleOnly, ...(init(view, { ...ctx, setCount: (n) => setCount(id, n), open: (t) => selectTab(t) }) || {}) };
+    const tab = { id, label, view, simpleOnly, ...(init(view, { ...ctx, setCount: (n) => setCount(id, n), open: (t) => selectTab(t), report: (f, note) => report(id, f, note) }) || {}) };
     tabs.push(tab);
     selectTab(state.activeTab ?? id);
   }
@@ -426,6 +432,11 @@
       onCount: (fn) => hooks.count.push(fn),
       onJobDone: (fn) => hooks.job.push(fn),
       open: (id) => selectTab(id),
+      // For the Corrections tab: each tab's latest findings, and running a tab's check.
+      reports: () => reports,
+      onReport: (fn) => hooks.report.push(fn),
+      canRun: (id) => typeof tabs.find((t) => t.id === id)?.run === "function",
+      run: (id) => tabs.find((t) => t.id === id)?.run?.(),
       tabs: () => tabs.filter((t) => !t.simpleOnly).map((t) => ({ id: t.id, label: t.label, hidden: state.hidden.has(t.id) })),
     },
   };

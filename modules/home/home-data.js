@@ -31,8 +31,8 @@
       how: 'Coming soon.',
     },
     {
-      id: 'corrections', tab: 'gg', title: 'Corrections report',
-      how: 'For now this opens GG review. Press Review patients to see what needs fixing.',
+      id: 'corrections', tab: 'corrections', title: 'Corrections report',
+      how: 'Press Run all checks. It lists what each therapist needs to fix. Copy report to send it.',
     },
   ];
 

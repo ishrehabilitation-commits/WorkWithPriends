@@ -49,5 +49,5 @@ test('Simple is the default layout; only "full" picks Full', () => {
 });
 
 test('More tools leaves out caseload and the tabs a job opens', () => {
-  assert.deepEqual([...H.jobTabs()].sort(), ['caseload', 'census', 'gg', 'ltrax']);
+  assert.deepEqual([...H.jobTabs()].sort(), ['caseload', 'census', 'corrections', 'ltrax']);
 });

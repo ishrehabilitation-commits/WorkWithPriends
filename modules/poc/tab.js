@@ -152,6 +152,7 @@
       ra.hidden = !due && !reviewRun; ra.disabled = state.busy || (filling && !reviewRun);
       ra.textContent = reviewRun ? 'Stop reviewing' : `Review all (${due})`;
       ctx.setCount(state.rows.filter(r => P.needsSomething(r.state) && r.state !== 'noeval' && r.state !== 'unknown').length);
+      if (window.WWPCorrections && !state.busy && state.loaded) ctx.report?.(window.WWPCorrections.fromPoc(state.rows, state.disc), `${state.disc} caseload`);
       const tb = $('tbody');
       if (!state.rows.length) {
         tb.innerHTML = `<tr><td colspan="7" class="poc-empty">${state.busy ? 'Looking…' : state.loaded ? `Nobody on the ${state.disc} caseload here.` : 'Press Check plans of care to look over everyone on your caseload.'}</td></tr>`;
@@ -511,5 +512,6 @@
       if (row) { const r = state.rows[+row.dataset.row]; if (state.open.has(r.acct)) state.open.delete(r.acct); else state.open.add(r.acct); render(); }
     });
     ctx.onFacilityChange(() => { state.gen++; Object.assign(state, { rows: [], loaded: false }); render(); setStatus(''); });
+    return { run: refresh };
   }
 })();

@@ -179,6 +179,8 @@
       const mine = items.filter(i => wl.has(i.acct));
       const scoped = prefs.scope === 'mine' ? mine : items;
       ctx.setCount(scoped.filter(i => (FILTERS.notyet(i) || i.needsEval)).length);
+      // Everyone on the list, not just what's shown, for the Corrections report.
+      if (window.WWPCorrections && state.census) ctx.report?.(window.WWPCorrections.fromCaseload(items, state.list), `${state.list} list`);
       $('.cl-visithd').hidden = state.list === 'ST';
       $('.cl-visithd').textContent = `${assistantLabel[state.list] || ''} visit`;
       if (!state.loaded) return;
@@ -597,6 +599,7 @@
     loadPrefs().catch(() => {});
 
     return {
+      run: refresh,
       onShow() { if (!state.loaded && !state.busy) refresh(); else freshen(); },
     };
   }

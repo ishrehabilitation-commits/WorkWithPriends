@@ -243,8 +243,8 @@ are saved the same way.
 (prefs key `layout`). **Simple** is the default for everyone: the row of tabs
 is replaced by a Home screen with a big **My caseload** button, then
 **Today's jobs** in order (Update the schedule opens Census; Update LTRAX opens
-LTRAX sync; Update UDS is coming later; Corrections report opens GG review for
-now), then **More tools** for the other tabs you have ticked. Each screen gets a
+LTRAX sync; Update UDS is coming later; Corrections report opens Corrections),
+then **More tools** for the other tabs you have ticked. Each screen gets a
 **‹ Home** bar, and its extra buttons and options (marked `simple-adv`) stay
 hidden until **More options** is pressed. A job ticks itself when Copy for
 Schedule (or Schedule file) runs or an LTRAX fill finishes, or with **Mark
@@ -254,6 +254,17 @@ in `modules/home/home-data.js`; a tab marks one done with `ctx.jobDone(id)`.
 The Caseload tab has an empty `data-slot="evalStatus"` box reserved for the
 eval status. Simple has its own short tour (prefs key `tourSimple`). Tests:
 `node --test modules/home/test/*.test.js`.
+
+**Corrections** (`modules/corrections/`): one report of what each therapist
+needs to fix. Caseload, Team Conf, Plan of Care and GG review each hand their
+latest results to the dashboard (`ctx.report`), and **Run all checks** runs them
+in turn. A missing note, Team Conference due or overdue PT supervision visit
+goes to whoever wrote that patient's most recent note on the list; Team Conf
+and Plan of Care problems go to the eval's writer; Needs eval and GG flags (the
+GG pull has no note writer) are under **Not assigned**. The signed-in user's
+list comes first. **Copy report** gives plain text to paste in a message.
+Nothing is changed in WellSky from here. Tests:
+`node --test modules/corrections/test/*.test.js`.
 
 **The tour.** The first time someone opens the dashboard, a short walkthrough
 explains each tab, then has them open Settings, hide and bring back GG review,
