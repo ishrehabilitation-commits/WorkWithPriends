@@ -12,6 +12,13 @@
  * Left out for now: the Update/Comment, Weekly Progress Toward Functional Goals
  * and Plan of Care questions.
  *
+ * Which eval categories get checked themselves (Jake, 12/21): PT only checks
+ * "PT Current Functional Mobility…" (not ADL), OT only "Activities of Daily Living".
+ * OT's Functional Mobility is still read, only to fill the Team Conference toilet
+ * transfer, never flagged. In PT's mobility category every blank admission
+ * dropdown (not the discharge goals) gets 88, wheelchair use defaults to No, and
+ * when it's Yes, wheel 50/150 ft get 88 and their type gets "Manual wheelchair or scooter".
+ *
  * A question here is { id, cat, catNo, qNo, label, kind: 'choice' | 'text', value }:
  * value is the chosen option's text ("04. Supervision or touching assistance"),
  * several joined by ", ", or the typed text; '' when blank. */
@@ -27,12 +34,24 @@
     return Object.keys(FORMS).find(k => s.includes(`[${k}]`) || s === FORMS[k].name) || null;
   };
 
+  // sources: eval categories the Team Conference answers come from. checks: the ones whose own
+  // blanks and disagreements are flagged. home: the name caseload gives saved TC answers.
   const ROLES = {
     PT: { target: /^pt weekly team conference note$/i,
-      sources: [/^pt current functional mobility/i, /^activities of daily living$/i] },
+      sources: [/^pt current functional mobility/i],
+      checks: [/^pt current functional mobility/i],
+      home: 'PT Current Functional Mobility - Admission Performance/Discharge Goals' },
     OT: { target: /^ot weekly team conference note$/i,
-      sources: [/^activities of daily living$/i, /^functional mobility$/i] },
+      sources: [/^activities of daily living$/i, /^functional mobility$/i],
+      checks: [/^activities of daily living$/i],
+      home: 'Activities of Daily Living' },
   };
+  const isChecked = (q, disc) => (ROLES[disc] ? ROLES[disc].checks : []).some(re => re.test(clean(q.cat)));
+  // PT mobility wheelchair questions (modules/ltrax/wellsky.js QUESTION_MAP).
+  const WHEEL = { use: 7753, perf: [7748, 7749], type: [7751, 7752] };
+  const WHEEL_NO = { value: 'No', code: null, cat: 'default', fixed: 'wheelNo' };
+  const MANUAL_WC = { value: 'Manual wheelchair or scooter', code: null, cat: 'default', fixed: 'manual' };
+  const isGoal = q => /\bgoals?\b/i.test(clean(q.label)) || String(q.key || '').startsWith('goal|');
   const TEAM_CONF = /team conference/i;
   // The GG items each Weekly Team Conference Note scores (Jake, 12/17). One left blank, with no
   // answer anywhere in the eval to copy, gets 88 suggested (Not attempted due to medical
@@ -122,8 +141,8 @@
       if (it.Type !== 'Question' || !it.Response || /cosign|signature/i.test(cat)) continue;
       const R = it.Response, n = it.RespCount || asArray(R.Code).length;
       const label = clean(it.Desc);
-      let catNo = 0, qNo = 0, choice = false;
-      const picked = [], typed = [];
+      let catNo = 0, qNo = 0, choice = false, dropdown = false;
+      const picked = [], typed = [], choices = [];
       for (let k = 0; k < n; k++) {
         const type = String((R.Type || [])[k] || ''), m = /EMRQ(\d{4})(\d{7})(\d{3})/.exec((R.Code || [])[k] || '');
         if (!m || /^date$/i.test(type)) continue;
@@ -131,6 +150,8 @@
         const desc = clean((R.Desc || [])[k]);
         if (/radio|check/i.test(type)) {
           choice = true;
+          if (/drop/i.test(type)) dropdown = true;
+          choices.push(desc);
           const checked = !!(R.Checked || [])[k];
           options.push({ cat, catNo: +m[1], qNo: +m[2], code: m[0], question: label, label: desc, checked });
           if (checked) picked.push(desc);
@@ -140,7 +161,7 @@
         }
       }
       if (!qNo) continue;
-      questions.push({ id: `${catNo}|${qNo}`, cat, catNo, qNo, label, kind: choice ? 'choice' : 'text',
+      questions.push({ id: `${catNo}|${qNo}`, cat, catNo, qNo, label, kind: choice ? 'choice' : 'text', dropdown, choices,
         value: choice ? picked.join(', ') : typed.join(' ') });
     }
     return { questions, options };
@@ -193,7 +214,7 @@
     }
     // The eval's own categories should agree with each other where they ask the same thing.
     const groups = new Map();
-    sources.forEach(s => { if (s.key) (groups.get(s.key) || groups.set(s.key, []).get(s.key)).push(s); });
+    sources.filter(s => isChecked(s, disc)).forEach(s => { if (s.key) (groups.get(s.key) || groups.set(s.key, []).get(s.key)).push(s); });
     for (const list of groups.values()) {
       if (new Set(list.map(s => s.cat)).size < 2) {
         list.filter(x => isGG(x, disc) && !valueKey(x)).forEach(x => issues.push({ q: x, now: x.value, want: [NOT_ATTEMPTED], kind: 'blank' }));
@@ -211,7 +232,31 @@
         if (others.length) issues.push({ q: s, now: s.value, want: others, kind: 'shared' });
       }
     }
-    return { targetCat: (targets[0] || {}).cat || null, issues, unmatched, compared };
+    if (disc === 'PT') issues.push(...mobilityFixes(sources.filter(s => isChecked(s, disc))));
+    // One issue per question; the eval's own categories first (they sit above, and the Team
+    // Conference answers copy them).
+    const seen = new Set(), out = [];
+    const ordered = issues.filter(i => i.q.role !== 'target').concat(issues.filter(i => i.q.role === 'target'));
+    for (const i of ordered) if (!seen.has(i.q.id)) { seen.add(i.q.id); out.push(i); }
+    return { targetCat: (targets[0] || {}).cat || null, issues: out, unmatched, compared };
+  }
+
+  // PT Current Functional Mobility fill-ins (Jake, 12/21).
+  function mobilityFixes(qs) {
+    const out = [];
+    const use = qs.find(q => q.qNo === WHEEL.use);
+    const yes = !!use && /^yes\b/i.test(clean(use.value));
+    if (use && !valueKey(use)) out.push({ q: use, now: use.value, want: [WHEEL_NO], kind: 'default' });
+    for (const q of qs) {
+      if (valueKey(q) || isGoal(q) || q.qNo === WHEEL.use) continue;
+      if (WHEEL.type.includes(q.qNo)) { if (yes) out.push({ q, now: q.value, want: [MANUAL_WC], kind: 'default' }); continue; }
+      if (WHEEL.perf.includes(q.qNo) && !yes) continue;
+      // Only where 88 is one of the options, when the options are known.
+      const opts = (q.choices || []).filter(Boolean);
+      const has88 = opts.length < 2 || opts.some(c => codeOf(c) === '88');
+      if (has88 && (q.dropdown || isGG(q, 'PT') || WHEEL.perf.includes(q.qNo))) out.push({ q, now: q.value, want: [NOT_ATTEMPTED], kind: 'blank' });
+    }
+    return out.sort((a, b) => qs.indexOf(a.q) - qs.indexOf(b.q));   // in the form's order
   }
 
   /* ---------- the Team Conference report (HXHFRPT, Jake's curl 12/16) ---------- */
@@ -279,7 +324,7 @@
   // NOTETIME may be HHMM or HHMMSS -> "HHMM"
   const hhmm = t => String(Number(t) > 9999 ? Math.floor(Number(t) / 100) : Number(t) || 0).padStart(4, '0');
 
-  const api = { GG_ITEMS, NOT_ATTEMPTED, TEAM_Q, buildTeamReportBody, parseTeamReport, reportSays, looseJson, FORMS, ROLES, TC_TO_EVAL, IGNORE, formOf, codeOf, itemKey, valueKey, roleOf, parseForm, teamConfOption, compare, evalStatus, wroteIt, myEvals, hhmm, norm, clean };
+  const api = { WHEEL, isChecked, isGoal, mobilityFixes, GG_ITEMS, NOT_ATTEMPTED, TEAM_Q, buildTeamReportBody, parseTeamReport, reportSays, looseJson, FORMS, ROLES, TC_TO_EVAL, IGNORE, formOf, codeOf, itemKey, valueKey, roleOf, parseForm, teamConfOption, compare, evalStatus, wroteIt, myEvals, hhmm, norm, clean };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WWPTeamConf = api;
 })(typeof window !== 'undefined' ? window : globalThis);

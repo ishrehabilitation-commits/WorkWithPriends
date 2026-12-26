@@ -72,9 +72,9 @@ test('blank Team Conference questions get the eval value; ignored sections are s
   const by = n => team.find(i => i.q.qNo === n);
   assert.equal(by(9617).want[0].code, '03');                       // by the known number map
   assert.equal(by(9619).want[0].cat, 'PT Current Functional Mobility - Admission Performance/Discharge Goals');
-  assert.equal(by(9640).want[0].code, '05');                       // by label, from ADL
+  assert.ok(!by(9640));                                            // PT doesn't read ADL (Jake, 12/21)
   assert.ok(!r.issues.some(i => [9650, 9651].includes(i.q.qNo)));  // Update/Comment, Plan of Care
-  assert.deepEqual(r.unmatched.map(q => q.qNo), [9660]);
+  assert.deepEqual(r.unmatched.map(q => q.qNo), [9640, 9660]);
 });
 
 test('matching answers are fine, different ones are flagged', () => {
@@ -86,10 +86,53 @@ test('matching answers are fine, different ones are flagged', () => {
   assert.equal(team[0].want[0].code, '03');
 });
 
-test("the eval's own categories disagreeing is flagged on both", () => {
+test("the eval's own categories: PT checks mobility only, OT checks ADL only", () => {
+  // PT: ADL's toilet transfer disagrees with mobility's, but ADL isn't checked on PT evals.
   const r = TC.compare(TC.parseForm(ptEval()).questions, 'PT');
-  const shared = r.issues.filter(i => i.kind === 'shared');
-  assert.deepEqual(shared.map(i => [i.q.catNo, i.want[0].code]).sort(), [[1023, '03'], [1123, '02']]);
+  assert.ok(!r.issues.some(i => i.kind === 'shared' || i.q.catNo === 1123));
+  // OT: a blank in Functional Mobility isn't flagged; one in ADL is. FM still fills toilet transfer.
+  const ot = wrap([
+    { Type: 'Category', Desc: 'Activities of Daily Living' },
+    radio(1122, 7754, 'Eating', GG, undefined),
+    { Type: 'Category', Desc: 'Functional Mobility' },
+    radio(1027, 7735, 'Sit to Lying', GG, undefined),
+    radio(1027, 7761, 'Toilet Transfer', GG, '04. Supervision or touching assistance'),
+    { Type: 'Category', Desc: 'OT Weekly Team Conference Note' },
+    radio(1128, 9637, 'Toilet Transfer', GG, undefined),
+  ]);
+  const o = TC.compare(TC.parseForm(ot).questions, 'OT');
+  assert.deepEqual(o.issues.map(i => [i.q.qNo, i.want[0].code]), [[7754, '88'], [9637, '04']]);
+});
+
+test('PT mobility fill-ins: 88 for blank admission dropdowns, wheelchair No by default', () => {
+  const YN = ['Yes', 'No'], TYPE = ['Manual wheelchair or scooter', 'Motorized wheelchair or scooter'];
+  const form = (wheel) => wrap([
+    { Type: 'Category', Desc: 'PT Current Functional Mobility - Admission Performance/Discharge Goals' },
+    radio(1023, 7734, 'Roll left and right', GG, undefined),
+    radio(1023, 7770, 'Roll left and right - Discharge Goal', GG, undefined),
+    radio(1023, 7771, 'Assistive device', ['Walker', 'Cane'], undefined),
+    radio(1023, 7735, 'Sit to Lying', GG, '03. Partial/moderate assistance'),
+    { Type: 'Question', Desc: 'Does individual use a wheelchair and/or scooter?', RespCount: 2, Response: {
+      Code: [code(1023, 7753, 1), code(1023, 7753, 2)], Type: ['Radio', 'Radio'], Desc: YN,
+      Checked: YN.map(x => x === wheel), Text: ['', ''] } },
+    radio(1023, 7748, 'Wheel 50 feet with two turns', GG, undefined),
+    { Type: 'Question', Desc: 'Indicate the type of wheelchair or scooter used', RespCount: 2, Response: {
+      Code: [code(1023, 7751, 1), code(1023, 7751, 2)], Type: ['Radio', 'Radio'], Desc: TYPE, Checked: [false, false], Text: ['', ''] } },
+    radio(1023, 7749, 'Wheel 150 feet', GG, undefined),
+    { Type: 'Question', Desc: 'Indicate the type of wheelchair or scooter used', RespCount: 2, Response: {
+      Code: [code(1023, 7752, 1), code(1023, 7752, 2)], Type: ['Radio', 'Radio'], Desc: TYPE, Checked: [false, false], Text: ['', ''] } },
+    { Type: 'Category', Desc: 'Activities of Daily Living' },
+    radio(1123, 7754, 'Eating', GG, undefined),
+    { Type: 'Category', Desc: 'PT Weekly Team Conference Note' },
+    radio(1126, 9617, 'Sit to lying', GG, undefined),
+  ]);
+  const show = r => r.issues.map(i => [i.q.qNo, i.want[0].code || i.want[0].value]);
+  // Blank wheelchair use: defaults to No; the wheel items stay alone. Goals, dropdowns with no
+  // 88 and ADL are left alone. Eval fixes come before the Team Conference ones.
+  assert.deepEqual(show(TC.compare(TC.parseForm(form(undefined)).questions, 'PT')), [[7734, '88'], [7753, 'No'], [9617, '03']]);
+  assert.deepEqual(show(TC.compare(TC.parseForm(form('No')).questions, 'PT')), [[7734, '88'], [9617, '03']]);
+  assert.deepEqual(show(TC.compare(TC.parseForm(form('Yes')).questions, 'PT')).sort(), [
+    [7734, '88'], [7748, '88'], [7749, '88'], [7751, 'Manual wheelchair or scooter'], [7752, 'Manual wheelchair or scooter'], [9617, '03']]);
 });
 
 test('evalStatus and the user filter', () => {
@@ -97,7 +140,7 @@ test('evalStatus and the user filter', () => {
   const s = TC.evalStatus(note, TC.parseForm(ptEval()));
   assert.equal(s.disc, 'PT');
   assert.equal(s.team, false);
-  assert.ok(s.issues.length >= 3);
+  assert.ok(s.issues.length >= 2);
   assert.equal(TC.evalStatus(note, null).read, false);
   // No radio in the form: the Notes Description decides.
   assert.equal(TC.evalStatus({ ...note, desc: 'Team Conference Note' }, { questions: [], options: [] }).team, true);
