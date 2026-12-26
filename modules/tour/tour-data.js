@@ -102,6 +102,39 @@
     },
   ];
 
+  // The Simple layout (modules/home/) has its own short tour, saved under the
+  // prefs key 'tourSimple' with its own version, so switching layouts doesn't
+  // replay or skip the other one. Same step fields; raise SIMPLE_VERSION and
+  // add steps with that `since` for a Simple "what's new".
+  const SIMPLE_VERSION = 1;
+  const SIMPLE_STEPS = [
+    {
+      id: 'sintro', since: 1, title: 'Welcome to WorkWithPriends',
+      text: 'This sits beside WellSky and keeps your daily therapy jobs in one place. Here\'s a 30-second look around.',
+    },
+    {
+      id: 'scaseload', since: 1, target: '.hm-caseload', title: 'Your caseload',
+      text: 'Start here. It lists your patients and shows whose note is still due today, missed days and who needs an eval.',
+    },
+    {
+      id: 'sjobs', since: 1, target: '.hm-jobs', title: 'Today\'s jobs',
+      text: 'One person does these each day, top to bottom. <b>Start</b> opens the screen for that job, with steps under its name. ' +
+        'It ticks itself when finished, or press <b>Mark done</b>. Press <b>&lsaquo; Home</b> to come back here.',
+    },
+    {
+      id: 'smore', since: 1, target: '.hm-more', title: 'More tools',
+      text: 'The other tools live here. Inside any screen, <b>More options</b> shows the extra buttons.',
+    },
+    {
+      id: 'sgear', since: 1, target: '.gear', title: 'Your settings',
+      text: 'The gear holds your facility, which tools show here, and <b>Layout</b>: Simple (this screen) or Full (every tool in tabs).',
+    },
+    {
+      id: 'scomplete', since: 1, title: 'You\'re all set',
+      text: 'You can replay this from Settings any time.',
+    },
+  ];
+
   const WHATS_NEW = {
     id: 'whatsnew', title: 'What\'s new',
     text: 'The dashboard has changed since your last tour. Here are just the new parts.',
@@ -133,9 +166,14 @@
   }
 
   // What to save once the user finishes.
-  const completed = (when) => ({ version: VERSION, completedAt: when || new Date().toISOString() });
+  const completed = (when, version) => ({ version: version || VERSION, completedAt: when || new Date().toISOString() });
 
-  const api = { VERSION, STEPS, savedVersion, stepsFor, completed };
+  // The tour for a layout: its steps, version and prefs key.
+  const forLayout = (layout) => (layout === 'simple'
+    ? { steps: SIMPLE_STEPS, version: SIMPLE_VERSION, key: 'tourSimple' }
+    : { steps: STEPS, version: VERSION, key: 'tour' });
+
+  const api = { VERSION, STEPS, SIMPLE_VERSION, SIMPLE_STEPS, savedVersion, stepsFor, completed, forLayout };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WWPTour = api;
 })(typeof self !== 'undefined' ? self : this);

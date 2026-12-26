@@ -239,6 +239,22 @@ pick Bossier). Coworkers who share a computer keep their own. The Caseload
 tab's discipline, LTAC/IRF choice and workload, and the Eval Fill options,
 are saved the same way.
 
+**Simple or Full layout.** Settings has **Layout**, saved per WellSky user
+(prefs key `layout`). **Simple** is the default for everyone: the row of tabs
+is replaced by a Home screen with a big **My caseload** button, then
+**Today's jobs** in order (Update the schedule opens Census; Update LTRAX opens
+LTRAX sync; Update UDS is coming later; Corrections report opens GG review for
+now), then **More tools** for the other tabs you have ticked. Each screen gets a
+**‹ Home** bar, and its extra buttons and options (marked `simple-adv`) stay
+hidden until **More options** is pressed. A job ticks itself when Copy for
+Schedule (or Schedule file) runs or an LTRAX fill finishes, or with **Mark
+done**; marks are per user, per day (prefs key `daily`), so a coworker on
+another computer doesn't see them. **Full** is the original tab row. Jobs live
+in `modules/home/home-data.js`; a tab marks one done with `ctx.jobDone(id)`.
+The Caseload tab has an empty `data-slot="evalStatus"` box reserved for the
+eval status. Simple has its own short tour (prefs key `tourSimple`). Tests:
+`node --test modules/home/test/*.test.js`.
+
 **The tour.** The first time someone opens the dashboard, a short walkthrough
 explains each tab, then has them open Settings, hide and bring back GG review,
 press Done and look at Check now. Finishing it is saved per WellSky user name

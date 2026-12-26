@@ -66,3 +66,11 @@ test('someone who finished version 1 sees the Team Conf and Plan of Care steps',
 test('someone who finished version 2 sees only the Plan of Care step', () => {
   assert.deepEqual(ids(T.stepsFor({ version: 2 })), ['whatsnew', 'poc', 'whatsnewDone']);
 });
+
+test('the Simple layout has its own short tour and prefs key', () => {
+  const s = T.forLayout('simple');
+  assert.equal(s.key, 'tourSimple');
+  assert.deepEqual(ids(T.stepsFor(undefined, s)), ['sintro', 'scaseload', 'sjobs', 'smore', 'sgear', 'scomplete']);
+  assert.deepEqual(T.stepsFor(T.completed(undefined, s.version), s), []);
+  assert.equal(T.forLayout('full').key, 'tour');
+});
