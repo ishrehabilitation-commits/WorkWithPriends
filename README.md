@@ -232,6 +232,20 @@ picker in the header applies to every tab.
   HOHPDCPI V), checks the review is there and closes the chart. Page events are `wwp:poc4:*` (bump with
   every `bridge.js` change). Tests:
   `node --test modules/poc/test/*.test.js`.
+- **Eval Steps** (`modules/evalsteps/`): each PT (E79) and OT (E81) initial eval
+  shows **In progress** (yellow) until six steps are done, then **Complete**
+  (green): 1) Team Conference Note selected, 2) its Weekly Team Conference values
+  set, 3) the plan of care created with goals, 4) the plan of care inserted into
+  the eval, 5) a charge entered for the eval, 6) Requirements answered Not
+  required, or the weekly and daily frequency set. While an eval is open in
+  WellSky (new or opened with Update), a small window in the bottom left lists
+  the steps and rechecks every two minutes or on **Recheck**; a new eval offers
+  **Open Eval Fill** first. The tab lists the evals from the last 14 or 30 days
+  at the header's facility (yours by default). Read only. Steps 4 to 6 are best
+  guesses until confirmed: step 4 looks for the plan's problem title in the
+  eval's answers or a filled Plan of Care question, step 5 for a PT/OT charge
+  whose description has EVAL on or after the eval date, step 6 for questions
+  9804 (PT) / 9803 (OT) and frequency questions found by label.
 
 **Settings** (the gear in the header) are saved per WellSky user name in this
 browser: which tabs to show and your default facility (Shreveport unless you

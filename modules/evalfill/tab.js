@@ -414,6 +414,8 @@
     }
 
     // ---------- events ----------
+    // Eval Steps' window (modules/evalsteps/tab.js) asks for a read when a new eval is opened.
+    document.addEventListener('wwp-evalfill-read', () => { if (!state.readBusy) readFromChart(); });
     view.addEventListener('click', e => {
       const seg = e.target.closest('.ef-seg button');
       if (seg) {

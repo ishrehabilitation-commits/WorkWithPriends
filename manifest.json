@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuzQ2W3r1zb0tlZDwmPVB5XSJjhSgEwkm0+QMwPuaNAt2H7j5/gKBkhdj6r4wCSGkjiJZ1DXYvz4H6prH8+NPRrSNmtLxvVHg133UVBiwqsRbR7igSFz8GUlDm5DYFapbePNjeKTOc5YKhwXA2CGAc1HkM41qOPKWmzzcGH4YTkoBIpPtGJIzV74CRP1uBL7Hfjis3WNsW/Eto0AwVYNZLdRikyD766kLgVyre5SqNUhfNPv1iNfUJw39vpsOVE+t2djwTaUEvLv5LKe2XB9cd86wMEm9a7iEmiIys0iZpejya5AvB8IE5jiK7s1gd7UoOBJVRZS1XbTRwX5mnTh+PQIDAQAB",
   "name": "WorkWithPriends for WellSky",
-  "version": "0.33.1",
-  "description": "A dashboard docked inside WellSky: IRF weekly therapy minutes, Section GG documentation review, LTRAX GG sync, the rehab census, your caseload list, PT/OT eval fill from the admit packet, a Team Conference check on your PT/OT evals, a PT/OT Plan of Care check and fill and a first-run tour.",
+  "version": "0.34.0",
+  "description": "A dashboard docked inside WellSky: IRF weekly therapy minutes, Section GG documentation review, LTRAX GG sync, the rehab census, your caseload list, PT/OT eval fill from the admit packet, a Team Conference check on your PT/OT evals, a PT/OT Plan of Care check and fill, the six steps each PT/OT eval needs and a first-run tour.",
   "icons": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
   "permissions": ["cookies", "storage", "nativeMessaging", "scripting", "offscreen"],
   "host_permissions": ["https://*.specialtycare.wellsky.com/*", "https://ltrax.com/*", "https://*.ltrax.com/*"],
@@ -16,13 +16,13 @@
   "content_scripts": [
     {
       "matches": ["https://*.specialtycare.wellsky.com/*"],
-      "js": ["page-bridge.js", "modules/gg/engine.js", "modules/gg/navigator.js", "modules/gg/bridge.js", "modules/caseload/bridge.js", "modules/evalfill/pt-eval-filler.js", "modules/evalfill/guide.js", "modules/teamconf/teamconf-data.js", "modules/teamconf/bridge.js", "modules/poc/bridge.js"],
+      "js": ["page-bridge.js", "modules/gg/engine.js", "modules/gg/navigator.js", "modules/gg/bridge.js", "modules/caseload/bridge.js", "modules/evalfill/pt-eval-filler.js", "modules/evalfill/guide.js", "modules/teamconf/teamconf-data.js", "modules/teamconf/bridge.js", "modules/poc/bridge.js", "modules/evalsteps/bridge.js"],
       "run_at": "document_idle",
       "world": "MAIN"
     },
     {
       "matches": ["https://*.specialtycare.wellsky.com/*"],
-      "js": ["dashboard.js", "modules/minutes.js", "modules/gg/tab.js", "modules/ltrax/tab.js", "modules/census/census-data.js", "modules/census/loader.js", "modules/census/labs.js", "modules/census/vitals.js", "modules/census/concern-orders.js", "modules/census/tab.js", "modules/caseload/caseload-data.js", "modules/caseload/tab.js", "modules/evalfill/evalfill-data.js", "modules/evalfill/packet-extractor.js", "modules/evalfill/irf-screen-extractor.js", "modules/evalfill/tab.js", "modules/teamconf/teamconf-data.js", "modules/teamconf/tab.js", "modules/poc/poc-data.js", "modules/poc/tab.js", "modules/tour/tour-data.js", "modules/tour/tour.js"],
+      "js": ["dashboard.js", "modules/minutes.js", "modules/gg/tab.js", "modules/ltrax/tab.js", "modules/census/census-data.js", "modules/census/loader.js", "modules/census/labs.js", "modules/census/vitals.js", "modules/census/concern-orders.js", "modules/census/tab.js", "modules/caseload/caseload-data.js", "modules/caseload/tab.js", "modules/evalfill/evalfill-data.js", "modules/evalfill/packet-extractor.js", "modules/evalfill/irf-screen-extractor.js", "modules/evalfill/tab.js", "modules/teamconf/teamconf-data.js", "modules/teamconf/tab.js", "modules/poc/poc-data.js", "modules/poc/tab.js", "modules/evalsteps/evalsteps-data.js", "modules/evalsteps/tab.js", "modules/tour/tour-data.js", "modules/tour/tour.js"],
       "run_at": "document_idle"
     }
   ],
