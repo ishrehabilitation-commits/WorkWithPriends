@@ -7,7 +7,7 @@ const ids = (steps) => steps.map((s) => s.id);
 
 test('a new user gets the whole tour in order', () => {
   const steps = T.stepsFor(undefined);
-  assert.deepEqual(ids(steps), ['intro', 'minutes', 'gg', 'ltrax', 'census', 'caseload', 'evalfill', 'teamconf', 'poc',
+  assert.deepEqual(ids(steps), ['intro', 'minutes', 'gg', 'ltrax', 'census', 'caseload', 'evalfill', 'teamconf', 'poc', 'corrections',
     'gear', 'hideTab', 'showTab', 'done', 'checknow', 'complete']);
   assert.deepEqual(ids(T.stepsFor({})), ids(steps));
 });
@@ -60,9 +60,17 @@ test('every step that waits on a tab names one, and targets are set where needed
 });
 
 test('someone who finished version 1 sees the Team Conf and Plan of Care steps', () => {
-  assert.deepEqual(ids(T.stepsFor({ version: 1 })), ['whatsnew', 'teamconf', 'poc', 'whatsnewDone']);
+  assert.deepEqual(ids(T.stepsFor({ version: 1 })), ['whatsnew', 'teamconf', 'poc', 'corrections', 'whatsnewDone']);
 });
 
 test('someone who finished version 2 sees only the Plan of Care step', () => {
-  assert.deepEqual(ids(T.stepsFor({ version: 2 })), ['whatsnew', 'poc', 'whatsnewDone']);
+  assert.deepEqual(ids(T.stepsFor({ version: 2 })), ['whatsnew', 'poc', 'corrections', 'whatsnewDone']);
+});
+
+test('the Simple layout has its own short tour and prefs key', () => {
+  const s = T.forLayout('simple');
+  assert.equal(s.key, 'tourSimple');
+  assert.deepEqual(ids(T.stepsFor(undefined, s)), ['sintro', 'scaseload', 'sjobs', 'smore', 'sgear', 'scomplete']);
+  assert.deepEqual(T.stepsFor(T.completed(undefined, s.version), s), []);
+  assert.equal(T.forLayout('full').key, 'tour');
 });

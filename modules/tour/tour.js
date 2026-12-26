@@ -83,9 +83,11 @@
     run = null;
   }
 
+  // Which tour this is (Simple or Full layout); set when it starts.
+  let which = T.forLayout("full");
   async function finish() {
     stop();
-    await ui.prefs.set("tour", T.completed());
+    await ui.prefs.set(which.key, T.completed(undefined, which.version));
   }
 
   const clearSpot = () => root.querySelectorAll(".tour-spot").forEach((el) => el.classList.remove("tour-spot"));
@@ -184,13 +186,20 @@
     setTimeout(tick, 50); // after the dashboard's own handler has run
   }
 
+  const current = () => T.forLayout(ui.layout?.() || "full");
+  function begin(steps, full) {
+    if (which.key === "tourSimple") ui.open?.(null); // its steps point at Home
+    start(steps, full);
+  }
   ui.onOpen(async () => {
     if (run || notNow) return;
     const user = await ui.getUser();
     if (!user?.userId) return; // wait until WellSky says who's signed in, so it's saved for the right person
-    const steps = T.stepsFor(await ui.prefs.get("tour"));
-    if (steps.length && ui.isOpen() && !run) start(steps, false);
+    which = current();
+    const steps = T.stepsFor(await ui.prefs.get(which.key), which);
+    if (steps.length && ui.isOpen() && !run) begin(steps, false);
   });
   ui.onClose(() => stop());
-  ui.onReplay(() => start(T.stepsFor(null, { full: true }), true));
+  ui.onReplay(() => { which = current(); begin(T.stepsFor(null, { ...which, full: true }), true); });
+  ui.onLayout?.(() => { if (run && current().key !== which.key) stop(); });
 })();

@@ -35,7 +35,7 @@
   const root = host.attachShadow({ mode: "open" });
   root.innerHTML = `
     <link rel="stylesheet" href="${chrome.runtime.getURL("panel.css")}">
-    <aside class="panel" aria-label="WorkWithPriends dashboard">
+    <aside class="panel simple" aria-label="WorkWithPriends dashboard">
       <header class="bar">
         <h1>WorkWithPriends
           <span class="version">v${esc(chrome.runtime.getManifest().version)}<span class="vstate"></span>
@@ -49,6 +49,11 @@
       <div class="update" role="status" hidden></div>
       <section class="settings" hidden aria-label="Your settings"></section>
       <nav class="apptabs" role="tablist" aria-label="Dashboard sections"></nav>
+      <div class="backbar" hidden>
+        <button type="button" class="backhome" data-act="home">&lsaquo; Home</button>
+        <b class="backtitle"></b>
+        <button type="button" class="advtoggle" data-act="adv" aria-pressed="false" title="Show the extra buttons and options on this screen">More options</button>
+      </div>
       <div class="modules"></div>
     </aside>`;
   document.documentElement.appendChild(host);
@@ -75,7 +80,11 @@
   const modulesEl = $(".modules");
   const tabs = [];
   const facilityListeners = [];
-  const state = { settingsLoaded: false, activeTab: null, hidden: new Set() };
+  // layout: 'simple' (Home screen with big buttons, the default) or 'full'
+  // (a row of tabs). Picked per user in Settings; see modules/home/.
+  const state = { settingsLoaded: false, activeTab: null, hidden: new Set(), layout: "simple" };
+  const isSimple = () => state.layout === "simple";
+  const backbar = $(".backbar");
 
   const isOpen = () => host.style.display !== "none";
 
@@ -90,8 +99,14 @@
   }
 
   // Hooks for the walkthrough (modules/tour/tour.js).
-  const hooks = { open: [], close: [], replay: [] };
-  const runHooks = (name) => hooks[name].forEach((fn) => { try { fn(); } catch (e) { console.warn("[WWP]", e); } });
+  const hooks = { open: [], close: [], replay: [], layout: [], count: [], job: [], report: [] };
+  // Each tab's latest corrections, for the Corrections tab: { [tabId]: { findings, at, note } }.
+  const reports = {};
+  function report(id, findings, note) {
+    reports[id] = { findings: findings || [], at: new Date().toISOString(), note: note || "" };
+    runHooks("report", id, reports[id]);
+  }
+  const runHooks = (name, ...args) => hooks[name].forEach((fn) => { try { fn(...args); } catch (e) { console.warn("[WWP]", e); } });
 
   async function togglePanel(force) {
     const show = force ?? !isOpen();
@@ -118,6 +133,9 @@
     toast,
     user: () => getUser(),
     prefs: { get: getPref, set: setPref },
+    layout: () => state.layout,
+    // A module says a daily job is finished (the Simple layout's Home ticks it).
+    jobDone: (id) => runHooks("job", id),
   };
 
   // ------------------------------------------------------------------ //
@@ -163,26 +181,54 @@
     return prefChain;
   }
 
+  // In Full, only the tabs in the row can be picked. In Simple, Home opens any
+  // tab (a daily job can need one the user hid), and Home is the fallback.
   function selectTab(id) {
-    const shown = tabs.filter((t) => !state.hidden.has(t.id));
-    if (!shown.some((t) => t.id === id)) id = shown[0]?.id ?? tabs[0]?.id;
+    const shown = isSimple()
+      ? tabs.filter((t) => t.simpleOnly || !state.hidden.has(t.id) || t.id === id)
+      : tabs.filter((t) => !t.simpleOnly && !state.hidden.has(t.id));
+    if (!shown.some((t) => t.id === id)) id = (isSimple() && tabs.find((t) => t.simpleOnly)?.id) || shown[0]?.id || tabs[0]?.id;
     state.activeTab = id;
     for (const btn of tabBar.children) btn.setAttribute("aria-selected", btn.dataset.app === id);
     for (const view of modulesEl.children) view.hidden = view.dataset.module !== id;
-    if (isOpen()) tabs.find((t) => t.id === id)?.onShow?.();
+    const tab = tabs.find((t) => t.id === id);
+    backbar.hidden = !isSimple() || !tab || !!tab.simpleOnly;
+    backbar.querySelector(".backtitle").textContent = tab?.label || "";
+    setAdvanced(false);
+    if (isOpen()) tab?.onShow?.();
+  }
+
+  // Simple hides each screen's extra controls (marked .simple-adv) until
+  // More options is pressed.
+  function setAdvanced(on) {
+    $(".panel").classList.toggle("adv", on);
+    backbar.querySelector(".advtoggle").setAttribute("aria-pressed", on);
+    backbar.querySelector(".advtoggle").textContent = on ? "Fewer options" : "More options";
+  }
+
+  function applyLayout(layout) {
+    state.layout = layout === "full" ? "full" : "simple";
+    $(".panel").classList.toggle("simple", isSimple());
+    for (const btn of tabBar.children) {
+      const t = tabs.find((x) => x.id === btn.dataset.app);
+      btn.hidden = state.hidden.has(btn.dataset.app) || !!t?.simpleOnly;
+    }
+    selectTab(isSimple() ? null : state.activeTab);
+    runHooks("layout", state.layout);
   }
 
   // A module calls this once, when its script loads.
   //   id, label   names the tab
   //   init(view, ctx)   draws into its own <section>; may return { onShow }
-  function addTab({ id, label, init }) {
+  //   simpleOnly   only in the Simple layout, and never in the row of tabs (Home)
+  function addTab({ id, label, init, simpleOnly = false }) {
     if (tabs.some((t) => t.id === id)) return; // module script ran twice (loaded again on click)
     const btn = document.createElement("button");
     btn.type = "button";
     btn.setAttribute("role", "tab");
     btn.dataset.app = id;
     btn.innerHTML = `${esc(label)} <span class="count"></span>`;
-    btn.hidden = state.hidden.has(id);
+    btn.hidden = state.hidden.has(id) || simpleOnly;
     tabBar.appendChild(btn);
 
     const view = document.createElement("section");
@@ -190,7 +236,7 @@
     view.dataset.module = id;
     modulesEl.appendChild(view);
 
-    const tab = { id, label, view, ...(init(view, { ...ctx, setCount: (n) => setCount(id, n) }) || {}) };
+    const tab = { id, label, view, simpleOnly, ...(init(view, { ...ctx, setCount: (n) => setCount(id, n), open: (t) => selectTab(t), report: (f, note) => report(id, f, note) }) || {}) };
     tabs.push(tab);
     selectTab(state.activeTab ?? id);
   }
@@ -198,6 +244,7 @@
   function setCount(id, n) {
     const el = tabBar.querySelector(`[data-app="${id}"] .count`);
     if (el) el.textContent = n ? `(${n})` : "";
+    runHooks("count", id, n);
   }
 
   // Per user: facility, hidden tabs and the last tab. Falls back to the older
@@ -213,14 +260,17 @@
     applyHidden(mine.hiddenTabs || []);
     // Until WellSky says who's signed in, keep checking on each open.
     state.settingsLoaded = !!user.userId;
-    selectTab(mine.activeTab ?? shared.activeTab ?? state.activeTab);
+    state.layout = mine.layout === "full" ? "full" : "simple";
+    if (!isSimple()) state.activeTab = mine.activeTab ?? shared.activeTab ?? state.activeTab;
+    applyLayout(state.layout); // Simple always starts on Home
     if (before !== facilitySelect.value) facilityListeners.forEach((fn) => fn(facilitySelect.value));
   }
 
   function applyHidden(list) {
     state.hidden = new Set(list);
-    for (const btn of tabBar.children) btn.hidden = state.hidden.has(btn.dataset.app);
-    if (state.hidden.has(state.activeTab)) selectTab(null);
+    for (const btn of tabBar.children) btn.hidden = state.hidden.has(btn.dataset.app) || !!tabs.find((t) => t.id === btn.dataset.app)?.simpleOnly;
+    if (state.hidden.has(state.activeTab) && !isSimple()) selectTab(null);
+    runHooks("layout", state.layout); // Home redraws its More tools
   }
 
   const settingsEl = $(".settings");
@@ -233,8 +283,12 @@
     settingsEl.innerHTML = `
       <h2>Your settings <small>${user.userId ? `signed in as ${esc(user.userId)}` : "WellSky user not found yet; saved for this browser"}
         ${user.bppid || user.userClass ? ` · discipline ${esc(user.bppid || "?")}${user.userClass ? ` (${esc(user.userClass)})` : ""}` : ""}</small></h2>
-      <fieldset><legend>Tabs to show</legend>
-        ${tabs.map((t) => `<label><input type="checkbox" name="showTab" value="${esc(t.id)}" ${state.hidden.has(t.id) ? "" : "checked"}> ${esc(t.label)}</label>`).join("")}
+      <fieldset class="layoutpick"><legend>Layout</legend>
+        <label><input type="radio" name="layout" value="simple" ${isSimple() ? "checked" : ""}> <span><b>Simple:</b> a Home screen with big buttons for your caseload and today's jobs</span></label>
+        <label><input type="radio" name="layout" value="full" ${isSimple() ? "" : "checked"}> <span><b>Full:</b> every tool in a row of tabs</span></label>
+      </fieldset>
+      <fieldset><legend>${isSimple() ? "Tools under More tools on Home" : "Tabs to show"}</legend>
+        ${tabs.filter((t) => !t.simpleOnly).map((t) => `<label><input type="checkbox" name="showTab" value="${esc(t.id)}" ${state.hidden.has(t.id) ? "" : "checked"}> ${esc(t.label)}</label>`).join("")}
       </fieldset>
       <fieldset><legend>Default facility</legend>
         <select name="defaultFacility">${FACILITIES.map(([id, label]) => `<option value="${id}" ${id === (mine.facility ?? facilitySelect.value) ? "selected" : ""}>${label} (${id})</option>`).join("")}</select>
@@ -248,9 +302,14 @@
   settingsEl.addEventListener("change", (e) => {
     if (e.target.name === "showTab") {
       const hidden = [...settingsEl.querySelectorAll("[name=showTab]")].filter((c) => !c.checked).map((c) => c.value);
-      if (hidden.length === tabs.length) { e.target.checked = true; return; } // keep at least one
+      if (hidden.length === tabs.filter((t) => !t.simpleOnly).length && !isSimple()) { e.target.checked = true; return; } // keep at least one
       applyHidden(hidden);
       setPref("hiddenTabs", hidden);
+    }
+    if (e.target.name === "layout") {
+      setPref("layout", e.target.value);
+      applyLayout(e.target.value);
+      toggleSettings(true); // redraw: the tabs list is worded for the layout
     }
     if (e.target.name === "defaultFacility") {
       setPref("facility", e.target.value);
@@ -340,6 +399,11 @@
       if (btn.dataset.act === "checknow") checkForUpdate(true);
     });
   }
+  backbar.addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-act]");
+    if (btn?.dataset.act === "home") selectTab(null);
+    if (btn?.dataset.act === "adv") setAdvanced(!$(".panel").classList.contains("adv"));
+  });
 
   chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (msg?.type === "wwp:toggle") {
@@ -352,6 +416,7 @@
 
   window.WWP = {
     addTab,
+    jobDone: ctx.jobDone,
     // For the walkthrough, which points at the dashboard's own controls.
     ui: {
       root,
@@ -361,6 +426,18 @@
       onOpen: (fn) => hooks.open.push(fn),
       onClose: (fn) => hooks.close.push(fn),
       onReplay: (fn) => hooks.replay.push(fn),
+      // For the Simple layout's Home (modules/home/).
+      layout: () => state.layout,
+      onLayout: (fn) => hooks.layout.push(fn),
+      onCount: (fn) => hooks.count.push(fn),
+      onJobDone: (fn) => hooks.job.push(fn),
+      open: (id) => selectTab(id),
+      // For the Corrections tab: each tab's latest findings, and running a tab's check.
+      reports: () => reports,
+      onReport: (fn) => hooks.report.push(fn),
+      canRun: (id) => typeof tabs.find((t) => t.id === id)?.run === "function",
+      run: (id) => tabs.find((t) => t.id === id)?.run?.(),
+      tabs: () => tabs.filter((t) => !t.simpleOnly).map((t) => ({ id: t.id, label: t.label, hidden: state.hidden.has(t.id) })),
     },
   };
 })();

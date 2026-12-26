@@ -23,8 +23,8 @@
       <form class="controls">
         <button type="submit" class="primary" data-a="scan">Find patients</button>
         <button type="button" data-a="apply" hidden>Fill selected in LTRAX</button>
-        <label class="disch"><input type="checkbox" name="overwrite"> Overwrite LTRAX values that differ</label>
-        <button type="button" data-a="reset">Clear</button>
+        <label class="disch simple-adv"><input type="checkbox" name="overwrite"> Overwrite LTRAX values that differ</label>
+        <button type="button" class="simple-adv" data-a="reset">Clear</button>
         <span class="hint"><a class="ltrax-open" href="${LTRAX_URL}" target="_blank" rel="noopener">Open LTRAX</a> in another tab, sign in and leave it on the launch screen.</span>
       </form>
       <p class="status" role="status"></p>
@@ -119,7 +119,12 @@
 
     chrome.storage.session.get(STATE_KEY).then(r => { state = r[STATE_KEY] ?? state; render(); }).catch(() => {});
     chrome.storage.onChanged.addListener((changes, area) => {
-      if (area === 'session' && changes[STATE_KEY]) { state = changes[STATE_KEY].newValue ?? { phase: 'idle', patients: [] }; render(); }
+      if (area === 'session' && changes[STATE_KEY]) {
+        const was = state.phase;
+        state = changes[STATE_KEY].newValue ?? { phase: 'idle', patients: [] };
+        if (state.phase === 'applied' && was !== 'applied') ctx.jobDone?.('ltrax'); // ticks "Update LTRAX" on Home
+        render();
+      }
     });
     ctx.onFacilityChange(() => {
       if (state.patients.length) setStatus('Facility changed. Find patients again to see its patients.');

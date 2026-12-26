@@ -82,19 +82,19 @@
     view.innerHTML = `
       <form class="controls">
         <button type="submit" class="primary">Refresh</button>
-        <label>D/C window <input name="dcDays" type="number" min="1" max="60"></label>
-        <span class="cz-types">${TYPES.map(([k, l]) => `<label><input type="checkbox" name="type" value="${k}"> ${l}</label>`).join('')}</span>
+        <label class="simple-adv">D/C window <input name="dcDays" type="number" min="1" max="60"></label>
+        <span class="cz-types simple-adv">${TYPES.map(([k, l]) => `<label><input type="checkbox" name="type" value="${k}"> ${l}</label>`).join('')}</span>
         <label>Search <input name="search" type="search" placeholder="Name, room, acct, MD"></label>
       </form>
       <div class="controls cz-exports">
-        <button type="button" data-a="csv">Census CSV</button>
-        <button type="button" data-a="csvDc">Discharges CSV</button>
-        <button type="button" data-a="sched" title="Copies the data for the Excel macro UpdateFromWellSky">Copy for Schedule</button>
-        <button type="button" data-a="schedFile" title="Same data as a file, if the clipboard doesn't work">Schedule file</button>
-        <label class="disch" title="Pull each patient's labs since admit and flag critical values"><input type="checkbox" name="labs"> Critical labs</label>
-        <label class="disch" title="Latest vitals and any abnormal readings in the last 24 hours"><input type="checkbox" name="vitals"> Vitals</label>
-        <label class="disch" title="X-ray, ABG, restraint and venous doppler orders placed in the last 48 hours"><input type="checkbox" name="orders"> Orders 48h</label>
-        <label class="disch" title="When the schedule already has this patient in the room, the Excel macro only fills empty cells (like a missing eval or admit date) and changes nothing else."><input type="checkbox" name="fillBlanksOnly"> Same patient in room: only fill blanks</label>
+        <button type="button" class="simple-adv" data-a="csv">Census CSV</button>
+        <button type="button" class="simple-adv" data-a="csvDc">Discharges CSV</button>
+        <button type="button" class="hm-key" data-a="sched" title="Copies the data for the Excel macro UpdateFromWellSky">Copy for Schedule</button>
+        <button type="button" class="simple-adv" data-a="schedFile" title="Same data as a file, if the clipboard doesn't work">Schedule file</button>
+        <label class="disch simple-adv" title="Pull each patient's labs since admit and flag critical values"><input type="checkbox" name="labs"> Critical labs</label>
+        <label class="disch simple-adv" title="Latest vitals and any abnormal readings in the last 24 hours"><input type="checkbox" name="vitals"> Vitals</label>
+        <label class="disch simple-adv" title="X-ray, ABG, restraint and venous doppler orders placed in the last 48 hours"><input type="checkbox" name="orders"> Orders 48h</label>
+        <label class="disch simple-adv" title="When the schedule already has this patient in the room, the Excel macro only fills empty cells (like a missing eval or admit date) and changes nothing else."><input type="checkbox" name="fillBlanksOnly"> Same patient in room: only fill blanks</label>
       </div>
       <p class="status" role="status"></p>
       <div class="view">
@@ -413,10 +413,11 @@
         download(`census_${stamp()}.csv`, WS.toCsv(visiblePatients(), [...WS.CENSUS_COLUMNS, ...extra]));
       }
       if (a === 'csvDc') download(`discharges_${stamp()}.csv`, WS.toCsv(state.discharges, WS.DISCHARGE_COLUMNS));
-      if (a === 'schedFile') download(`wellsky_schedule_${stamp()}.txt`, schedText(), 'text/plain;charset=utf-8');
+      if (a === 'schedFile') { download(`wellsky_schedule_${stamp()}.txt`, schedText(), 'text/plain;charset=utf-8'); ctx.jobDone?.('schedule'); }
       if (a === 'sched') {
         try {
           await navigator.clipboard.writeText(schedText());
+          ctx.jobDone?.('schedule');               // ticks "Update the schedule" on the Simple layout's Home
           setStatus(`Copied ${state.patients.length} patients. In Excel run UpdateFromWellSky (Alt+F8).`
             + (state.labsBusy ? ' Vitals and labs are still loading, so some Team sheet lines will be blank; copy again when they finish.' : ''), state.labsBusy);
         } catch {

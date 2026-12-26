@@ -63,6 +63,7 @@
       if (!results) return;
       const total = results.reduce((a, r) => a + r.flags.filter(f => f.type !== 'IMPROVED').length, 0);
       ctx.setCount(total);
+      if (window.WWPCorrections) ctx.report?.(window.WWPCorrections.fromGg(results), 'IRF patients');
       if (!results.length) { list.innerHTML = '<p class="empty">No Inpatient Rehab patients on the work list.</p>'; return; }
       list.innerHTML = results.map((r, pi) => {
         const flags = r.flags.map((f, fi) => ({ f, fi })).filter(x => !off.has(x.f.type));
@@ -137,6 +138,7 @@
 
     renderFilters();
     return {
+      run: refresh,
       onShow() { if (!results && !busy) runBtn.focus(); },
     };
   }
