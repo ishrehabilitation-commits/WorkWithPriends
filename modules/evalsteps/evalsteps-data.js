@@ -8,8 +8,7 @@
  *   5. charge     a charge entered for the evaluation
  *   6. freq       "<disc> Requirements:" answered Not required, or the weekly and
  *                 daily frequency set (the patient goes on the caseload)
- * Steps 4, 5 and 6 are best guesses until Jake confirms where WellSky keeps them
- * (see the notes on each function).
+ * Jake gave the rules for steps 4, 5 and 6 on 12/28 (see each function).
  *
  * Pure functions only (no chrome.* or WellSky calls) so they run in Node tests and
  * in the dashboard. The Team Conf rules (WWPTeamConf) and the plan status
@@ -74,62 +73,58 @@
   }
 
   /* ---------- 4: the plan of care in the eval form ---------- */
-  // Not confirmed with Jake yet. Done when an answer in the eval (outside the Weekly Team
-  // Conference section) holds the plan's problem title, or a "Plan of Care" question in the
-  // eval has an answer. A blank "Plan of Care" question means to do. Neither: unknown.
+  // Jake, 12/28: the eval's "PT Plan of Care- STG & LTG:" box (OT: the same for OT) sits in the
+  // Weekly Team Conference Note section, so it only shows once Team Conference Note is
+  // selected. Its Plan of Care button opens WellSky's Plan of Care window: tick Outcomes/Goals
+  // on the discipline's problem, then Insert. Done when that box has text (or any answer holds
+  // the problem's title); blank means to do.
+  const POC_BOX = /plan of care\s*-?\s*stg|plan of care.*(stg|ltg)/i;
   function pocInEvalStep(questions, disc) {
     if (!questions) return step('pocInEval', 'unknown', 'Save the eval first.');
-    const qs = questions.filter(q => !isTeamCat(q));
     const title = norm(POC_TITLE[disc] || '');
-    const problem = title.split(':').pop().trim();         // "mobility impairments"
-    const holds = qs.find(q => q.value && (norm(q.value).includes(title) || (problem && norm(q.value).includes(problem))));
+    const box = questions.find(q => POC_BOX.test(q.label)) || questions.find(q => /plan of care/i.test(q.label) && isTeamCat(q));
+    if (box && clean(box.value)) return step('pocInEval', 'done');
+    const holds = questions.find(q => q.value && norm(q.value).includes(title));
     if (holds) return step('pocInEval', 'done', `In "${clean(holds.label).slice(0, 60)}"`);
-    const slots = qs.filter(q => /plan of care/i.test(q.label) || /plan of care/i.test(q.cat || ''));
-    const filled = slots.find(q => q.value);
-    if (filled) return step('pocInEval', 'done', `In "${clean(filled.label).slice(0, 60)}"`);
-    if (slots.length) return step('pocInEval', 'todo', 'Insert the plan of care into the eval.');
-    return step('pocInEval', 'unknown', 'Couldn\'t find where the plan of care goes in this eval.');
+    if (box) return step('pocInEval', 'todo', 'Insert the plan of care into the eval (Insert plan of care below).');
+    if (!questions.some(isTeamCat)) return step('pocInEval', 'todo', 'Its box shows once Team Conference Note is selected and saved.');
+    return step('pocInEval', 'unknown', 'Couldn\'t find the Plan of Care - STG & LTG box in this eval.');
   }
 
   /* ---------- 5: the eval charge (caseload-data.js parseCharges) ---------- */
-  // Not confirmed with Jake yet: a charge on this discipline's list (CHRGDESC starting PT / OT)
-  // whose description mentions EVAL, dated on or after the eval, with units.
-  const EVAL_CHARGE = /\beval/i;
+  // Jake's six eval charges (12/28, HOHNTCHRG): PT EVAL LOW/MOD/HIGH COMPLEXITY (97161-97163),
+  // OT EVAL LOW/MOD/HIGH COMPLEX(ITY) (97165-97167). RE-EVALUATION doesn't count. Dated on or
+  // after the eval, with units.
+  const EVAL_CHARGE = /^(PT|OT)\s+EVAL\s+(LOW|MOD|HIGH)\b/i;
   function chargeStep(charges, disc, evalDate, err) {
     if (err) return step('charge', 'unknown', `Charges couldn't be read (${err}).`);
     if (!charges) return step('charge', 'unknown', 'Charges haven\'t been read yet.');
     const from = Number(evalDate) || 0;
-    const c = charges.find(x => x.list === disc && x.qty > 0 && x.date >= from && EVAL_CHARGE.test(x.desc));
+    const c = charges.find(x => x.list === disc && x.qty > 0 && x.date >= from && EVAL_CHARGE.test(clean(x.desc)));
     if (c) return step('charge', 'done', clean(c.desc));
     return step('charge', 'todo', `No ${disc} eval charge since the eval.`);
   }
 
-  /* ---------- 6: Not required, or the weekly and daily frequency ---------- */
-  // Jake's words: "either not required check or added to caseload by frequency of weekly and
-  // daily values". Read as: the Requirements question (9804 PT, 9803 OT) says Not required, or
-  // the eval gives both a weekly and a daily frequency. The frequency questions' numbers aren't
-  // known, so they're found by label, in the Requirements question's category first.
-  const WEEKLY = /frequen|per\s*week|\/\s*w(ee)?k\b|x\s*(a\s*)?week|times\s*(a|per)\s*week|days?\s*(a|per|\/)\s*week|weekly/i;
-  const DAILY = /per\s*day|\/\s*day\b|x\s*(a\s*)?day|daily|minutes|min(s)?\b|duration/i;
+  /* ---------- 6: Not required, or a frequency ---------- */
+  // "Physical Therapy Requirements:" (9804 PT, 9803 OT) has a Not required box plus Number
+  // Days/weeks and Estimated Intensity (minutes). Jake, 12/28: done when Not required is ticked
+  // OR at least one of the other two is filled in.
+  const DAYS = /days?\s*\/\s*weeks?|per\s*week|frequen/i;
+  const MINUTES = /intensity|minutes/i;
   function freqStep(questions, disc) {
     if (!questions) return step('freq', 'unknown', 'Save the eval first.');
     const qs = questions.filter(q => !isTeamCat(q));
     const req = qs.find(q => q.qNo === REQUIREMENTS[disc]) || qs.find(q => /requirements?\s*:?$/i.test(clean(q.label)));
     if (req && /not\s*required/i.test(req.value)) return step('freq', 'done', 'Not required');
-    const pool = req ? qs.filter(q => q.catNo === req.catNo && q !== req) : qs;
-    const weekly = pool.find(q => WEEKLY.test(q.label) && !/team conference/i.test(q.label));
-    const daily = pool.find(q => q !== weekly && DAILY.test(q.label));
-    // The frequency may sit in the Requirements answer itself ("5x/week, 60 min/day").
-    const inReq = req && req.value && WEEKLY.test(req.value) && DAILY.test(req.value);
-    if (inReq || (weekly && weekly.value && daily && daily.value)) {
-      const say = inReq ? req.value : `${weekly.value} / ${daily.value}`;
-      return step('freq', 'done', clean(say).slice(0, 60));
-    }
-    if (!req && !weekly && !daily) return step('freq', 'unknown', 'Couldn\'t find the Requirements or frequency questions in this eval.');
-    const missing = [weekly && weekly.value ? '' : 'weekly', daily && daily.value ? '' : 'daily'].filter(Boolean);
-    return step('freq', 'todo', req && !req.value
-      ? 'Answer Requirements: Not required, or set the weekly and daily frequency.'
-      : `Set the ${missing.join(' and ')} frequency, or mark Not required.`);
+    const typed = req ? (req.texts || []).filter(t => clean(t)) : [];
+    if (typed.length) return step('freq', 'done', typed.map(clean).join(' / ').slice(0, 60));
+    // In case WellSky asks Days/weeks and Intensity as questions of their own.
+    const pool = req ? qs.filter(q => q.catNo === req.catNo) : qs;
+    const own = pool.filter(q => (DAYS.test(q.label) || MINUTES.test(q.label)) && clean(q.value));
+    if (own.length) return step('freq', 'done', own.map(q => clean(q.value)).join(' / ').slice(0, 60));
+    if (!req && !pool.some(q => DAYS.test(q.label) || MINUTES.test(q.label)))
+      return step('freq', 'unknown', 'Couldn\'t find the Requirements question in this eval.');
+    return step('freq', 'todo', 'Tick Not required, or fill in Number Days/weeks or Estimated Intensity.');
   }
 
   /* ---------- all six ---------- */

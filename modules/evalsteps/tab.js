@@ -18,7 +18,7 @@
   const CL = window.WWPCaseload;
   const P = window.WWPPoc;
   const { getSession, getUserId, json, loadCensus } = window.WWPWellSky;
-  const EVENTS = 'wwp:es1';
+  const EVENTS = 'wwp:es2';
 
   // Team Conf's rules sometimes aren't in this world after a refresh (teamconf/tab.js).
   async function rules() {
@@ -116,7 +116,7 @@
           <span class="row"><button type="button" class="primary" data-a="fill">Open Eval Fill</button><button type="button" data-a="nofill">Not now</button></span></p>
         <div class="list"></div>
         <p class="msg" role="status"></p>
-        <div class="row"><button type="button" data-a="recheck">Recheck</button><button type="button" data-a="fill">Eval Fill</button></div>
+        <div class="row"><button type="button" class="primary" data-a="insertPoc" hidden title="Opens the Plan of Care - STG &amp; LTG box's Plan of Care window, ticks Outcomes/Goals on this discipline's problem and presses Insert. You check it and Save.">Insert plan of care</button><button type="button" data-a="recheck">Recheck</button><button type="button" data-a="fill">Eval Fill</button></div>
       </div>
     </div>`;
   document.documentElement.appendChild(host);
@@ -145,7 +145,11 @@
       if (gen !== open.gen) return;
       setHeader(r.sum);
       w$('.list').innerHTML = stepsHtml(r.steps);
-      setMsg(r.error || `Checked ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`, !!r.error);
+      // Insert is offered once the plan exists and the eval's box doesn't hold it yet.
+      const st = id => (r.steps.find(x => x.id === id) || {}).state;
+      w$('[data-a=insertPoc]').hidden = !(st('poc') === 'done' && st('pocInEval') !== 'done');
+      const flash = open.flash; open.flash = '';
+      setMsg(r.error || flash || `Checked ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`, !!r.error);
     } catch (e) {
       if (gen === open.gen) setMsg(e.message, true);
     } finally {
@@ -157,9 +161,11 @@
     clearInterval(open.timer);
     open.gen++;
     open.info = s;
+    open.flash = '';
     host.style.display = 'block';
     if (!host.isConnected) document.documentElement.appendChild(host);
     w$('.list').innerHTML = '';
+    w$('[data-a=insertPoc]').hidden = true;
     setHeader(null);
     // A new eval: offer Eval Fill once per eval tab.
     const offer = s.mode === 'new' && !open.prompted.has(s.key);
@@ -180,16 +186,36 @@
     let s;
     try { s = JSON.parse(e.detail); } catch { return; }
     if (!s.open) { lastKey = ''; hideWindow(); return; }
-    if (s.key !== lastKey) { lastKey = s.key; lastTeam = s.liveTeam; showFor(s); return; }
+    if (s.key !== lastKey) {
+      lastKey = s.key; lastTeam = s.liveTeam; showFor(s);
+      if (s.autoTeam) open.flash = 'Team Conference Note selected for you. Save the eval to keep it.';
+      return;
+    }
     // Same eval: the Team Conference radio was just ticked or unticked.
     if (s.liveTeam !== lastTeam) { lastTeam = s.liveTeam; open.info = s; recheck(); }
   });
+  document.addEventListener(`${EVENTS}:status`, e => { try { const d = JSON.parse(e.detail); if (d.msg) setMsg(d.msg, d.err); } catch { /* not ours */ } });
+  document.addEventListener(`${EVENTS}:insertedPoc`, e => {
+    let d = {};
+    try { d = JSON.parse(e.detail); } catch { /* ignore */ }
+    w$('[data-a=insertPoc]').disabled = false;
+    setMsg(d.ok ? d.message : d.error, !d.ok);
+  });
+
 
   win.addEventListener('click', async e => {
     const a = e.target.closest('[data-a]')?.dataset.a;
     if (!a) return;
     if (a === 'toggle') { open.collapsed = !open.collapsed; w$('.body').hidden = open.collapsed; w$('header button').textContent = open.collapsed ? '+' : '–'; if (!open.collapsed) recheck(); }
     else if (a === 'recheck') recheck();
+    else if (a === 'insertPoc') {
+      if (!open.info) return;
+      const disc = ES.discOf(open.info.formCode);
+      if (!await ping()) { await chrome.runtime.sendMessage({ type: 'wwp:injectEvalSteps' }).catch(() => null); }
+      e.target.disabled = true;
+      setMsg('Inserting the plan of care…');
+      document.dispatchEvent(new CustomEvent(`${EVENTS}:insertPoc`, { detail: JSON.stringify({ disc, title: ES.POC_TITLE[disc] }) }));
+    }
     else if (a === 'nofill') { if (open.info) open.prompted.add(open.info.key); w$('.prompt').hidden = true; }
     else if (a === 'fill') {
       if (open.info) open.prompted.add(open.info.key);

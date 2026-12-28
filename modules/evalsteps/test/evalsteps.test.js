@@ -45,43 +45,51 @@ test('plan of care: present with goals', () => {
   assert.equal(ES.pocStep(null, 'HTTP 500').state, 'unknown');
 });
 
-test('plan of care in the eval: the problem title in an answer, or a filled Plan of Care question', () => {
-  const inText = [q(1030, 'PT Assessment', 7824, 'Physical Therapy Diagnosis/Assessment:', 'Problem: Physical Therapy: Mobility Impairments STG …')];
-  assert.equal(ES.pocInEvalStep(inText, 'PT').state, 'done');
-  assert.equal(ES.pocInEvalStep([q(1040, 'Plan of Care', 9000, 'Plan of Care:', 'Goals as listed')], 'PT').state, 'done');
-  assert.equal(ES.pocInEvalStep([q(1040, 'Plan of Care', 9000, 'Plan of Care:', '')], 'PT').state, 'todo');
-  // The Weekly Team Conference section's own Plan of Care question doesn't count.
-  assert.equal(ES.pocInEvalStep([q(1050, 'PT Weekly Team Conference Note', 9630, 'Plan of Care', 'x')], 'PT').state, 'unknown');
+test('plan of care in the eval: the STG & LTG box in the Weekly Team Conference section has text', () => {
+  const WTC = 'PT Weekly Team Conference Note';
+  assert.equal(ES.pocInEvalStep([q(1050, WTC, 9630, 'PT Plan of Care- STG & LTG:', 'Problem: … Goals: …')], 'PT').state, 'done');
+  const blank = ES.pocInEvalStep([q(1050, WTC, 9630, 'PT Plan of Care- STG & LTG:', '')], 'PT');
+  assert.equal(blank.state, 'todo');
+  assert.match(blank.note, /Insert/);
+  // No Weekly Team Conference section saved yet: the box isn't there until Team Conference Note is selected.
+  assert.match(ES.pocInEvalStep([q(1030, 'PT Assessment', 7824, 'Assessment:', 'x')], 'PT').note, /Team Conference Note/);
+  // The problem's title pasted anywhere counts too.
+  assert.equal(ES.pocInEvalStep([q(1030, 'PT Assessment', 7824, 'Assessment:', 'Physical Therapy: Mobility Impairments …')], 'PT').state, 'done');
+  assert.equal(ES.pocInEvalStep([q(1060, 'OT Weekly Team Conference Note', 9640, 'OT Plan of Care- STG & LTG:', 'goals')], 'OT').state, 'done');
   assert.equal(ES.pocInEvalStep(null, 'PT').state, 'unknown');
 });
 
-test('eval charge: an EVAL charge on the discipline\'s list since the eval', () => {
+test('eval charge: one of Jake\'s six eval charges since the eval, not a re-eval', () => {
   const charges = CL.parseCharges(JSON.stringify({ RTRNCD: '', RECLIST: [
     { CHRGDATE: '20261201', CHRGDESC: 'PT THER EXERCISE 15', CHRGQTY: 2 },
-    { CHRGDATE: '20261202', CHRGDESC: 'OT EVAL MOD COMPLEX', CHRGQTY: 1 },
+    { CHRGDATE: '20261201', CHRGDESC: 'PT RE-EVALUATION', CHRGQTY: 1 },
+    { CHRGDATE: '20261202', CHRGDESC: 'OT EVAL MOD COMPLEXITY 45 MIN', CHRGQTY: 1 },
   ] }));
   assert.equal(ES.chargeStep(charges, 'PT', 20261201).state, 'todo');
   const ot = ES.chargeStep(charges, 'OT', 20261202);
   assert.equal(ot.state, 'done');
-  assert.equal(ot.note, 'OT EVAL MOD COMPLEX');
+  assert.equal(ot.note, 'OT EVAL MOD COMPLEXITY 45 MIN');
   assert.equal(ES.chargeStep(charges, 'OT', 20261203).state, 'todo');
+  for (const d of ['PT EVAL LOW COMPLEXITY 20 MIN', 'PT EVAL MOD COMPLEXITY 30 MIN', 'PT EVAL HIGH COMPLEXITY 45 MIN'])
+    assert.equal(ES.chargeStep([{ date: 20261201, list: 'PT', qty: 1, desc: d }], 'PT', 20261201).state, 'done', d);
+  for (const d of ['OT EVAL LOW COMPLEX 30 MIN', 'OT EVAL HIGH COMPLEXITY 60 MIN'])
+    assert.equal(ES.chargeStep([{ date: 20261201, list: 'OT', qty: 1, desc: d }], 'OT', 20261201).state, 'done', d);
   assert.equal(ES.chargeStep(null, 'PT', 20261201, 'HTTP 500').state, 'unknown');
 });
 
-test('frequency: Not required, or weekly and daily values', () => {
-  const REQ = (v, kind = 'choice') => q(1154, 'PT Plan', 9804, 'PT Requirements:', v, kind);
+test('frequency: Not required, or Number Days/weeks or Estimated Intensity filled in', () => {
+  // One question: a Not required box plus two text boxes (parseForm keeps their text in texts).
+  const REQ = (value, texts = []) => ({ ...q(1154, 'PT Plan', 9804, 'Physical Therapy Requirements:', value, 'choice'), texts });
   assert.equal(ES.freqStep([REQ('Not required')], 'PT').state, 'done');
-  const both = [REQ('Required'), q(1154, 'PT Plan', 9900, 'Frequency (times per week):', '5'), q(1154, 'PT Plan', 9901, 'Minutes per day:', '60')];
-  const s = ES.freqStep(both, 'PT');
-  assert.equal(s.state, 'done');
-  assert.equal(s.note, '5 / 60');
-  const weeklyOnly = [REQ('Required'), q(1154, 'PT Plan', 9900, 'Frequency (times per week):', '5'), q(1154, 'PT Plan', 9901, 'Minutes per day:', '')];
-  assert.match(ES.freqStep(weeklyOnly, 'PT').note, /daily/);
-  assert.equal(ES.freqStep([REQ('')], 'PT').state, 'todo');
-  assert.equal(ES.freqStep([REQ('5x/week, 60 min/day', 'text')], 'PT').state, 'done');
+  assert.equal(ES.freqStep([REQ('', ['5'])], 'PT').state, 'done');
+  assert.equal(ES.freqStep([REQ('', ['', '60'])], 'PT').note, '60');
+  const none = ES.freqStep([REQ('', [])], 'PT');
+  assert.equal(none.state, 'todo');
+  assert.match(none.note, /Not required/);
+  // Asked as questions of their own instead.
+  assert.equal(ES.freqStep([REQ(''), q(1154, 'PT Plan', 9900, 'Number Days/weeks:', '5')], 'PT').state, 'done');
   assert.equal(ES.freqStep([q(1030, 'PT Assessment', 7824, 'Assessment:', 'x')], 'PT').state, 'unknown');
-  // OT asks it as question 9803.
-  assert.equal(ES.freqStep([q(1153, 'OT Plan', 9803, 'OT Requirements:', 'Not required', 'choice')], 'OT').state, 'done');
+  assert.equal(ES.freqStep([{ ...q(1153, 'OT Plan', 9803, 'Occupational Therapy Requirements:', 'Not required', 'choice'), texts: [] }], 'OT').state, 'done');
 });
 
 test('a new, unsaved eval: only what can be checked without the saved form', () => {
@@ -109,7 +117,9 @@ test('a whole saved eval read with the Team Conf rules', () => {
     { Type: 'Category', Desc: 'PT Assessment' },
     { Type: 'Question', Desc: 'Physical Therapy Diagnosis/Assessment:', RespCount: 1, Response: resp('EMRQ10300007824001', 'Comment', '', false, 'Problem: Physical Therapy: Mobility Impairments') },
     { Type: 'Category', Desc: 'PT Plan' },
-    { Type: 'Question', Desc: 'PT Requirements:', RespCount: 1, Response: resp('EMRQ11540009804001', 'Radio', 'Not required', true) },
+    { Type: 'Question', Desc: 'Physical Therapy Requirements:', RespCount: 3, Response: {
+      Code: ['EMRQ11540009804001', 'EMRQ11540009804002', 'EMRQ11540009804003'], Type: ['CheckBox', 'Text', 'Text'],
+      Desc: ['Not required', 'Number Days/weeks:', 'Estimated Intensity (minutes):'], Checked: [false, false, false], Text: ['', '5', ''] } },
   ];
   const parsed = TC.parseForm(JSON.stringify({ RTRNCD: '', JSONDATA: [{ JSON: JSON.stringify(items).slice(1, -1) }] }));
   const note = { form: 'Physical Therapy Initial Evaluation LTCH [E79]', date: 20261220, time: 1000 };

@@ -162,7 +162,10 @@
       }
       if (!qNo) continue;
       questions.push({ id: `${catNo}|${qNo}`, cat, catNo, qNo, label, kind: choice ? 'choice' : 'text', dropdown, choices,
-        value: choice ? picked.join(', ') : typed.join(' ') });
+        value: choice ? picked.join(', ') : typed.join(' '),
+        // Typed text kept for a question that mixes a box with text fields ("Physical Therapy
+        // Requirements:" has Not required plus Number Days/weeks and Estimated Intensity).
+        texts: typed });
     }
     return { questions, options };
   }

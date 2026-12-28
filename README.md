@@ -241,11 +241,17 @@ picker in the header applies to every tab.
   WellSky (new or opened with Update), a small window in the bottom left lists
   the steps and rechecks every two minutes or on **Recheck**; a new eval offers
   **Open Eval Fill** first. The tab lists the evals from the last 14 or 30 days
-  at the header's facility (yours by default). Read only. Steps 4 to 6 are best
-  guesses until confirmed: step 4 looks for the plan's problem title in the
-  eval's answers or a filled Plan of Care question, step 5 for a PT/OT charge
-  whose description has EVAL on or after the eval date, step 6 for questions
-  9804 (PT) / 9803 (OT) and frequency questions found by label.
+  at the header's facility (yours by default). When an eval opens, the window
+  ticks **Team Conference Note** at the top if it isn't (once per eval tab), so
+  the Weekly Team Conference section and its **Plan of Care - STG & LTG** box
+  show. Once the plan of care exists, **Insert plan of care** presses that box's
+  Plan of Care button, ticks Outcomes/Goals on *Physical Therapy: Mobility
+  Impairments* (OT: *Occupational Therapy: ADL Impairments*) and presses Insert;
+  you check it and Save. Nothing is saved for you. Step 4 is done when that box
+  has text, step 5 on a PT/OT EVAL LOW/MOD/HIGH charge (97161-97163,
+  97165-97167; not a re-eval) on or after the eval date, step 6 when
+  Requirements (9804 PT, 9803 OT) has Not required ticked or Number Days/weeks
+  or Estimated Intensity filled in. Page events are `wwp:es2:*`.
 
 **Settings** (the gear in the header) are saved per WellSky user name in this
 browser: which tabs to show and your default facility (Shreveport unless you
