@@ -59,6 +59,7 @@
       const rows = state.rows.filter(r => !state.onlyNeeds || needs(r));
       const flagged = state.rows.filter(needs).length;
       ctx.setCount(flagged);
+      if (window.WWPCorrections && !state.busy && state.loaded) ctx.report?.(window.WWPCorrections.fromTeamConf(state.rows.filter(needs)), 'your PT/OT evals');
       const tb = $('tbody');
       if (!state.rows.length) {
         tb.innerHTML = `<tr><td colspan="6" class="tc-empty">${state.busy ? 'Looking…' : state.loaded ? 'No PT or OT evals written by you for patients in house.' : 'Press Check my evals to look over the PT and OT evals you wrote.'}</td></tr>`;
@@ -238,5 +239,6 @@
     view.addEventListener('change', e => { if (e.target.name === 'onlyNeeds') { state.onlyNeeds = e.target.checked; render(); } });
     view.addEventListener('click', e => { const b = e.target.closest('[data-open]'); if (b) open(+b.dataset.open); });
     ctx.onFacilityChange(() => { state.gen++; Object.assign(state, { rows: [], loaded: false }); render(); setStatus(''); });
+    return { run: refresh };
   }
 })();

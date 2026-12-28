@@ -62,7 +62,7 @@
         <label>Team <select name="team"><option value="">All</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></label>
         <label>Search <input name="search" type="search" placeholder="Name or room"></label>
       </form>
-      <div class="controls cl-tools">
+      <div class="controls cl-tools simple-adv">
         <button type="button" data-a="addShown" title="Add every patient shown to your workload">Add shown to workload</button>
         <button type="button" data-a="clearWork">Clear workload</button>
         <button type="button" data-a="copyMissed" title="Copies room, patient and the days with no note">Copy missed notes</button>
@@ -73,6 +73,9 @@
       <p class="status" role="status"></p>
       <div class="view">
         <div class="cl-stats"></div>
+        <!-- Reserved for the eval status (Team Conference, weekly values, POC, charge, caseload by frequency).
+             Another piece of work fills it; nothing shows until it does. -->
+        <div class="cl-evalslot" data-slot="evalStatus" hidden></div>
         <table class="cl-list">
           <thead><tr>
             <th class="cl-star" title="On my workload">★</th>
@@ -176,6 +179,8 @@
       const mine = items.filter(i => wl.has(i.acct));
       const scoped = prefs.scope === 'mine' ? mine : items;
       ctx.setCount(scoped.filter(i => (FILTERS.notyet(i) || i.needsEval)).length);
+      // Everyone on the list, not just what's shown, for the Corrections report.
+      if (window.WWPCorrections && state.census) ctx.report?.(window.WWPCorrections.fromCaseload(items, state.list), `${state.list} list`);
       $('.cl-visithd').hidden = state.list === 'ST';
       $('.cl-visithd').textContent = `${assistantLabel[state.list] || ''} visit`;
       if (!state.loaded) return;
@@ -594,6 +599,7 @@
     loadPrefs().catch(() => {});
 
     return {
+      run: refresh,
       onShow() { if (!state.loaded && !state.busy) refresh(); else freshen(); },
     };
   }
