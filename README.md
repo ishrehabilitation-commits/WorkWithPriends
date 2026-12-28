@@ -232,6 +232,26 @@ picker in the header applies to every tab.
   HOHPDCPI V), checks the review is there and closes the chart. Page events are `wwp:poc4:*` (bump with
   every `bridge.js` change). Tests:
   `node --test modules/poc/test/*.test.js`.
+- **Eval Steps** (`modules/evalsteps/`): each PT (E79) and OT (E81) initial eval
+  shows **In progress** (yellow) until six steps are done, then **Complete**
+  (green): 1) Team Conference Note selected, 2) its Weekly Team Conference values
+  set, 3) the plan of care created with goals, 4) the plan of care inserted into
+  the eval, 5) a charge entered for the eval, 6) Requirements answered Not
+  required, or the weekly and daily frequency set. While an eval is open in
+  WellSky (new or opened with Update), a small window in the bottom left lists
+  the steps and rechecks every two minutes or on **Recheck**; a new eval offers
+  **Open Eval Fill** first. The tab lists the evals from the last 14 or 30 days
+  at the header's facility (yours by default). When an eval opens, the window
+  ticks **Team Conference Note** at the top if it isn't (once per eval tab), so
+  the Weekly Team Conference section and its **Plan of Care - STG & LTG** box
+  show. Once the plan of care exists, **Insert plan of care** presses that box's
+  Plan of Care button, ticks Outcomes/Goals on *Physical Therapy: Mobility
+  Impairments* (OT: *Occupational Therapy: ADL Impairments*) and presses Insert;
+  you check it and Save. Nothing is saved for you. Step 4 is done when that box
+  has text, step 5 on a PT/OT EVAL LOW/MOD/HIGH charge (97161-97163,
+  97165-97167; not a re-eval) on or after the eval date, step 6 when
+  Requirements (9804 PT, 9803 OT) has Not required ticked or Number Days/weeks
+  or Estimated Intensity filled in. Page events are `wwp:es2:*`.
 
 **Settings** (the gear in the header) are saved per WellSky user name in this
 browser: which tabs to show and your default facility (Shreveport unless you

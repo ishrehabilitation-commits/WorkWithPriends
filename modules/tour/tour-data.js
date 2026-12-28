@@ -29,7 +29,7 @@
 (function (root) {
   'use strict';
 
-  const VERSION = 4;
+  const VERSION = 5;
 
   const STEPS = [
     {
@@ -72,7 +72,13 @@
         'with goals built from the eval. <b>Fill in WellSky</b> fills the Add Problem window from the eval; you review and press Add.',
     },
     {
-      id: 'corrections', since: 4, target: 'tab:corrections', title: 'Corrections',
+      id: 'evalsteps', since: 4, target: 'tab:evalsteps', title: 'Eval Steps',
+      text: 'Each PT and OT eval shows <b>In progress</b> (yellow) until all six steps are done: Team Conference, ' +
+        'its weekly values, the plan of care, the plan of care in the eval, the eval charge and the frequency (or Not required). ' +
+        'While an eval is open in WellSky, a small window in the bottom left shows its steps, and a new eval offers Eval Fill.',
+    },
+    {
+      id: 'corrections', since: 5, target: 'tab:corrections', title: 'Corrections',
       text: 'One report of what each therapist needs to fix: missed notes, Team Conference, Plan of Care and GG flags. ' +
         '<b>Run all checks</b>, then <b>Copy report</b> to send it.',
     },
