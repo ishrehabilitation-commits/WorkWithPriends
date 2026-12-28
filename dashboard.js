@@ -357,6 +357,8 @@
       root,
       isOpen,
       getUser,
+      // Show the dashboard on one module's tab (Eval Steps' window opens Eval Fill this way).
+      openTab: async (id) => { await togglePanel(true); selectTab(id); },
       prefs: ctx.prefs,
       onOpen: (fn) => hooks.open.push(fn),
       onClose: (fn) => hooks.close.push(fn),

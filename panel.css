@@ -514,3 +514,28 @@ td.tot { font-weight: 600; border-left: 1px solid var(--line); }
 .poc .poc-ivbar button:disabled { opacity: .5; cursor: default; }
 .ltrax-open { color: #1f5fa8; font-weight: 600; }
 .ltrax-open-btn { display: inline-block; margin-right: 6px; padding: 3px 10px; border-radius: 4px; background: #1f2d4d; color: #fff; text-decoration: none; }
+
+/* Eval Steps tab (modules/evalsteps/tab.js) */
+.evalsteps .view { overflow: auto; }
+.evalsteps .es-list { width: 100%; border-collapse: collapse; font-size: 12px; }
+.evalsteps .es-list th, .evalsteps .es-list td { padding: 3px 6px; border-bottom: 1px solid #e3e8ee; text-align: left; white-space: nowrap; }
+.evalsteps .es-list th { position: sticky; top: 0; background: #f4f7fa; font-weight: 600; }
+.evalsteps .es-row { cursor: pointer; }
+.evalsteps .es-row:hover td { background: #f6f9fc; }
+.evalsteps .es-more td { white-space: normal; background: #fafbfc; }
+.evalsteps .es-empty { padding: 14px 6px; color: var(--muted); white-space: normal; }
+.evalsteps .es-good { color: var(--met); font-weight: 600; }
+.evalsteps .es-bad { color: var(--short); font-weight: 700; }
+.evalsteps .es-muted { color: var(--muted); }
+.evalsteps .es-badge { display: inline-block; padding: 1px 7px; border-radius: 9px; font-weight: 600; font-size: 11px; }
+.evalsteps .es-badge.yellow { background: #fff3c4; color: #8a6500; border: 1px solid #ecd77a; }
+.evalsteps .es-badge.green { background: #d9f2dd; color: #1f7a33; border: 1px solid #9bd3a4; }
+.evalsteps .es-dot { display: inline-block; width: 16px; text-align: center; font-style: normal; font-weight: 700; }
+.evalsteps .es-dot.es-done, .evalsteps .es-steps .es-done b { color: var(--met); }
+.evalsteps .es-dot.es-todo, .evalsteps .es-steps .es-todo b { color: #b07800; }
+.evalsteps .es-dot.es-unknown, .evalsteps .es-steps .es-unknown b { color: var(--muted); }
+.evalsteps .es-steps { list-style: none; margin: 4px 0; padding: 0; }
+.evalsteps .es-steps li { padding: 2px 0; }
+.evalsteps .es-steps li b { display: inline-block; width: 16px; }
+.evalsteps .es-steps small { display: block; margin-left: 20px; color: var(--muted); }
+.evalsteps .es-legend { margin: 8px 6px; font-size: 11px; color: var(--muted); white-space: normal; }
