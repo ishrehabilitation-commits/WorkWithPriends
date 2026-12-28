@@ -18,7 +18,7 @@
   const CL = window.WWPCaseload;
   const P = window.WWPPoc;
   const { getSession, getUserId, json, loadCensus } = window.WWPWellSky;
-  const EVENTS = 'wwp:es2';
+  const EVENTS = 'wwp:es3';
 
   // Team Conf's rules sometimes aren't in this world after a refresh (teamconf/tab.js).
   async function rules() {
@@ -75,6 +75,49 @@
   const stepsHtml = steps => `<ol class="es-steps">${steps.map(s =>
     `<li class="es-${s.state}"><b>${ICON[s.state]}</b> <span>${esc(s.label)}</span>${s.note ? `<small>${esc(s.note)}</small>` : ''}</li>`).join('')}</ol>`;
   const dots = steps => steps.map(s => `<i class="es-dot es-${s.state}" title="${esc(s.label)}${s.note ? ': ' + esc(s.note) : ''}">${ICON[s.state]}</i>`).join('');
+
+  /* ---------- the Weekly Team Conference on a daily note opened in WellSky (Jake, 12/28) ---------- */
+  // Like the Caseload tab's prompt (caseload/tab.js teamConfSources): is this week's due for the
+  // discipline, and which values should it match (the newest Team Conference before this week,
+  // else the eval). bridge.js then waits for Missed Entire Session = No and asks.
+  const dailyAsked = new Set();
+  async function dailyTeamConf(s) {
+    if (!s.account || !s.disc || dailyAsked.has(s.key)) return;
+    dailyAsked.add(s.key);
+    try {
+      const TC = await rules();
+      const { token } = await getSession();
+      const userId = await getUserId();
+      const t = today();
+      const base = { userId, token, facility: s.lv6, account: s.account };
+      const res = await json('/Interactant/get/HOHNOTE', CL.buildNotesBody({ ...base, from: CL.addDays(t, -120), to: t }));
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const notes = CL.parseNotes(res.text);
+      const week = CL.teamConfWeek(notes, s.disc, t, null);
+      if (!ES.dailyNeedsTeamConf(week, { kind: 'daily', mode: s.mode, date: s.noteDate })) return;
+      const readQs = async n => {
+        const formCode = n.code || (n.tag === 'ADM' ? CL.FORMS[s.disc].eval : CL.FORMS[s.disc].daily);
+        const r = await json('/Interactant/get/HXHFORM', CL.buildFormReadBody({ ...base, formCode, note: n }));
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return TC.parseForm(r.text).questions;
+      };
+      const asSource = qs => qs.map(q => TC.roleOf(q, s.disc) === 'target' ? { ...q, cat: TC.ROLES[s.disc].home } : q)
+        .filter(q => TC.roleOf(q, s.disc) === 'source' && q.value);
+      const who = n => n.by || n.byId || 'another therapist';
+      let sources = [], from = '';
+      if (week.last) { try { sources = asSource(await readQs(week.last)); from = `${who(week.last)}'s ${CL.mmdd(week.last.date)} Team Conference`; } catch (e) { /* try the eval */ } }
+      if (!sources.length && week.eval) { try { sources = asSource(await readQs(week.eval)); from = `the ${CL.mmdd(week.eval.date)} eval`; } catch (e) { /* none */ } }
+      const message = sources.length ? `Values to match come from ${from}.`
+        : week.eval ? `No GG values to match: they should be completed by ${who(week.eval)} on the Evaluation from ${CL.mmdd(week.eval.date)}. You can still fill it in.`
+        : 'No earlier GG values to match. Fill it in from today\'s session.';
+      await ensureBridge();
+      document.dispatchEvent(new CustomEvent(`${EVENTS}:dailyTeamConf`, { detail: JSON.stringify({
+        key: s.key, panelId: s.panelId, mode: s.mode, tc: { disc: s.disc, sources, message, weekStart: week.weekStart } }) }));
+    } catch (e) {
+      dailyAsked.delete(s.key);
+      console.info('[WWP evalsteps] daily team conf', e.message);
+    }
+  }
 
   /* ---------- the window over WellSky while an eval is open ---------- */
   const host = document.createElement('div');
@@ -186,6 +229,12 @@
     let s;
     try { s = JSON.parse(e.detail); } catch { return; }
     if (!s.open) { lastKey = ''; hideWindow(); return; }
+    // A PT/OT daily note (Add, Copy or Update in WellSky): no steps window, only this week's
+    // Weekly Team Conference prompt when it's due.
+    if (s.kind === 'daily') {
+      if (s.key !== lastKey) { lastKey = s.key; hideWindow(); dailyTeamConf(s); }
+      return;
+    }
     if (s.key !== lastKey) {
       lastKey = s.key; lastTeam = s.liveTeam; showFor(s);
       if (s.autoTeam) open.flash = 'Team Conference Note selected for you. Save the eval to keep it.';
@@ -211,7 +260,7 @@
     else if (a === 'insertPoc') {
       if (!open.info) return;
       const disc = ES.discOf(open.info.formCode);
-      if (!await ping()) { await chrome.runtime.sendMessage({ type: 'wwp:injectEvalSteps' }).catch(() => null); }
+      await ensureBridge();
       e.target.disabled = true;
       setMsg('Inserting the plan of care…');
       document.dispatchEvent(new CustomEvent(`${EVENTS}:insertPoc`, { detail: JSON.stringify({ disc, title: ES.POC_TITLE[disc] }) }));
@@ -232,9 +281,12 @@
     document.addEventListener(`${EVENTS}:pong`, on);
     document.dispatchEvent(new CustomEvent(`${EVENTS}:ping`));
   });
-  setTimeout(async () => {
-    if (!await ping()) await chrome.runtime.sendMessage({ type: 'wwp:injectEvalSteps' }).catch(() => null);
-  }, 3000);
+  async function ensureBridge() {
+    if (await ping()) return true;
+    await chrome.runtime.sendMessage({ type: 'wwp:injectEvalSteps' }).catch(() => null);
+    return ping(1000);
+  }
+  setTimeout(ensureBridge, 3000);
 
   /* ---------- the Eval Steps tab ---------- */
   WWP.addTab({ id: 'evalsteps', label: 'Eval Steps', init });

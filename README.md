@@ -251,7 +251,12 @@ picker in the header applies to every tab.
   has text, step 5 on a PT/OT EVAL LOW/MOD/HIGH charge (97161-97163,
   97165-97167; not a re-eval) on or after the eval date, step 6 when
   Requirements (9804 PT, 9803 OT) has Not required ticked or Number Days/weeks
-  or Estimated Intensity filled in. Page events are `wwp:es2:*`.
+  or Estimated Intensity filled in. PT and OT daily notes (Physical / Occupational
+  Therapy Note - LTCH) opened straight in WellSky, by Add, Copy or Update, get
+  the Caseload tab's Weekly Team Conference prompt too when this week's is still
+  due: once Missed Entire Session = No, a bar offers **Add Team Conference**,
+  ticks it and walks through the section with the last values. It works with the
+  dashboard closed. Page events are `wwp:es3:*`.
 
 **Settings** (the gear in the header) are saved per WellSky user name in this
 browser: which tabs to show and your default facility (Shreveport unless you
