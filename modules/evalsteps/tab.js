@@ -14,11 +14,27 @@
  * This file is self-contained so the simpler coworker version can load it as is.
  */
 (() => {
-  const ES = window.WWPEvalSteps;
+  // The rules (evalsteps-data.js) are looked up when used: Jake's log (12/29) found them missing in
+  // this world ("reading 'dailyNeedsTeamConf'"), like Team Conf's after a refresh. They're loaded
+  // again through the background script when they aren't there.
+  let ES = window.WWPEvalSteps || null;
+  // What the window and tab need before the rules have loaded.
+  const discOf = c => ({ E79: 'PT', E81: 'OT' })[String(c || '').toUpperCase()] || null;
+  const POC_TITLE = { PT: 'Physical Therapy: Mobility Impairments', OT: 'Occupational Therapy: ADL Impairments' };
+  const STEP_LABELS = ['Team Conference selected', 'Weekly Team Conference values set', 'Plan of care created',
+    'Plan of care inserted into the eval', 'Eval charge entered', 'Not required, or frequency set'];
+  async function esRules() {
+    ES = window.WWPEvalSteps || ES;
+    if (ES) return ES;
+    await chrome.runtime.sendMessage({ type: 'wwp:injectEvalStepsRules' }).catch(() => null);
+    ES = window.WWPEvalSteps || null;
+    if (!ES) throw new Error("The Eval Steps rules didn't load. Refresh the WellSky page (F5) and try again.");
+    return ES;
+  }
   const CL = window.WWPCaseload;
   const P = window.WWPPoc;
   const { getSession, getUserId, json, loadCensus } = window.WWPWellSky;
-  const EVENTS = 'wwp:es3';
+  const EVENTS = 'wwp:es4';
 
   // Team Conf's rules sometimes aren't in this world after a refresh (teamconf/tab.js).
   async function rules() {
@@ -35,9 +51,10 @@
   // info = { lv6, account, mrn, formCode, noteDate (YYYYMMDD or null), mode, liveTeam, note? (parseNotes entry) }
   // -> { steps, sum, note, error }
   async function checkEval(info, session) {
+    await esRules();
     const TC = await rules();
     const { token, userId } = session || { token: (await getSession()).token, userId: await getUserId() };
-    const disc = ES.discOf(info.formCode);
+    const disc = discOf(info.formCode);
     const t = today();
     const base = { userId, token, facility: info.lv6, account: info.account };
     const unsaved = info.mode === 'new';
@@ -85,6 +102,7 @@
     if (!s.account || !s.disc || dailyAsked.has(s.key)) return;
     dailyAsked.add(s.key);
     try {
+      await esRules();
       const TC = await rules();
       const { token } = await getSession();
       const userId = await getUserId();
@@ -170,7 +188,7 @@
     const h = w$('header');
     const i = open.info;
     const who = i.name || i.chartName || '';
-    w$('.t').textContent = `${ES.discOf(i.formCode)} eval${who ? ' · ' + who : ''}`;
+    w$('.t').textContent = `${discOf(i.formCode)} eval${who ? ' · ' + who : ''}`;
     h.className = sum ? sum.color : 'grey';
     w$('.s').textContent = sum ? (sum.complete ? '✓ Complete' : `In progress ${sum.done}/${sum.total}`) : '…';
   }
@@ -259,11 +277,11 @@
     else if (a === 'recheck') recheck();
     else if (a === 'insertPoc') {
       if (!open.info) return;
-      const disc = ES.discOf(open.info.formCode);
+      const disc = discOf(open.info.formCode);
       await ensureBridge();
       e.target.disabled = true;
       setMsg('Inserting the plan of care…');
-      document.dispatchEvent(new CustomEvent(`${EVENTS}:insertPoc`, { detail: JSON.stringify({ disc, title: ES.POC_TITLE[disc] }) }));
+      document.dispatchEvent(new CustomEvent(`${EVENTS}:insertPoc`, { detail: JSON.stringify({ disc, title: POC_TITLE[disc] }) }));
     }
     else if (a === 'nofill') { if (open.info) open.prompted.add(open.info.key); w$('.prompt').hidden = true; }
     else if (a === 'fill') {
@@ -308,7 +326,7 @@
           <tbody><tr><td colspan="5" class="es-empty">Press Check evals to see which PT and OT evals are still in progress.</td></tr></tbody>
         </table>
         <p class="es-legend">An eval is <span class="es-badge yellow">In progress</span> until all six are done, then
-          <span class="es-badge green">Complete</span>: ${ES.STEPS.map((s, i) => `${i + 1}. ${esc(s.label)}`).join('; ')}.
+          <span class="es-badge green">Complete</span>: ${STEP_LABELS.map((l, i) => `${i + 1}. ${esc(l)}`).join('; ')}.
           ✓ done, ○ to do, ? couldn't tell. Click a row for details. While an eval is open in WellSky, a small window
           in the bottom left shows the same steps, and a new eval offers Eval Fill.</p>
       </div>`;

@@ -185,3 +185,16 @@ test('a daily note asks for the Weekly Team Conference only while the week\'s is
   assert.equal(ES.dailyNeedsTeamConf(CL.teamConfWeek([{ list: 'PT', tag: 'ADM', date: 20261228 }], 'PT', 20261229, null), NOTE), false);
   assert.equal(ES.dailyNeedsTeamConf(due, { ...NOTE, kind: 'eval' }), false);
 });
+
+test('the page helper\'s copy of the header rules matches evalsteps-data.js', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const bridge = fs.readFileSync(path.join(__dirname, '../bridge.js'), 'utf8');
+  const data = fs.readFileSync(path.join(__dirname, '../evalsteps-data.js'), 'utf8');
+  const copy = bridge.slice(bridge.indexOf('// BEGIN parseHeader') + 20, bridge.indexOf('// END parseHeader')).trim();
+  const orig = data.slice(data.indexOf('  const DAILY = ['), data.indexOf('  /* ---------- the Weekly Team Conference on a daily note')).trim();
+  assert.equal(copy, orig);
+  // And the dashboard doesn't count on the rules being there when it loads.
+  const tab = fs.readFileSync(path.join(__dirname, '../tab.js'), 'utf8');
+  assert.doesNotMatch(tab, /const ES = window\.WWPEvalSteps;/);
+});
