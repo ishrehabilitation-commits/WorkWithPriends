@@ -159,7 +159,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.type !== "wwp:injectEvalSteps" || sender.id !== chrome.runtime.id || !sender.tab?.id) return;
   if (!/^https:\/\/[^/]+\.specialtycare\.wellsky\.com\//.test(sender.url ?? "")) return;
   chrome.scripting
-    .executeScript({ target: { tabId: sender.tab.id, frameIds: [sender.frameId ?? 0] }, files: ["modules/evalsteps/bridge.js"], world: "MAIN" })
+    .executeScript({ target: { tabId: sender.tab.id, frameIds: [sender.frameId ?? 0] }, files: ["modules/evalsteps/evalsteps-data.js", "modules/evalsteps/bridge.js"], world: "MAIN" })
     .then(() => sendResponse({ ok: true }))
     .catch((e) => sendResponse({ ok: false, error: e.message }));
   return true;

@@ -139,9 +139,9 @@ test('a whole saved eval read with the Team Conf rules', () => {
 
 test('the open note\'s header and its note in the Notes list', () => {
   assert.deepEqual(ES.parseHeader('Update to Form: Physical Therapy Initial Evaluation LTCH [E79] for DOE, JANE (12/20/2026)'),
-    { formCode: 'E79', mode: 'update', name: 'DOE, JANE', date: 20261220 });
+    { kind: 'eval', formCode: 'E79', disc: 'PT', mode: 'update', name: 'DOE, JANE', date: 20261220 });
   assert.equal(ES.parseHeader('Adding Occupational Therapy Initial Evaluation LTCH [E81]').mode, 'new');
-  assert.equal(ES.parseHeader('Physical Therapy Note - LTCH [E50]'), null);
+  assert.equal(ES.parseHeader('SLP Daily Session Note for DOE, JANE (12/20/2026)'), null);
   const notes = [
     { form: 'Physical Therapy Initial Evaluation LTCH [E79]', date: 20261201, time: 900 },
     { form: 'Physical Therapy Initial Evaluation LTCH [E79]', date: 20261220, time: 1000 },
@@ -160,4 +160,28 @@ test('bridge and tab agree on the event version', () => {
   const n = /wwp:es(\d+):state/.exec(bridge)[1];
   assert.match(tab, new RegExp(`EVENTS = 'wwp:es${n}'`));
   assert.match(bridge, new RegExp(`__wwpEvalStepsBridge${n}\\b`));
+});
+
+test('daily notes are known by name: Adding (new or copied) and Update', () => {
+  assert.deepEqual(ES.parseHeader('Adding Physical Therapy Note - LTCH for DOE, JANE N (12/28/2026) Categories PT Session Information'),
+    { kind: 'daily', formCode: 'E50', disc: 'PT', mode: 'new', name: 'DOE, JANE N', date: 20261228 });
+  const up = ES.parseHeader('Update to Form: Occupational Therapy Note - LTCH for ROE, RICK (12/27/2026)');
+  assert.equal(up.kind, 'daily'); assert.equal(up.disc, 'OT'); assert.equal(up.mode, 'update'); assert.equal(up.date, 20261227);
+  // The eval's name holds "Physical Therapy" too, but it's an eval.
+  assert.equal(ES.parseHeader('Adding Physical Therapy Initial Evaluation LTCH [E79] for DOE, JANE (12/28/2026)').kind, 'eval');
+});
+
+test('a daily note asks for the Weekly Team Conference only while the week\'s is due', () => {
+  const NOTE = { kind: 'daily', mode: 'new', date: 20261228 };
+  const notes = [
+    { list: 'PT', tag: 'ADM', date: 20261201, teamConf: true },
+    { list: 'PT', tag: 'DLY', date: 20261222, teamConf: false },
+  ];
+  const due = CL.teamConfWeek(notes, 'PT', 20261228, null);
+  assert.equal(ES.dailyNeedsTeamConf(due, NOTE), true);
+  const doneWeek = CL.teamConfWeek([...notes, { list: 'PT', tag: 'DLY', date: 20261228, teamConf: true }], 'PT', 20261229, null);
+  assert.equal(ES.dailyNeedsTeamConf(doneWeek, NOTE), false);
+  // The eval week needs none.
+  assert.equal(ES.dailyNeedsTeamConf(CL.teamConfWeek([{ list: 'PT', tag: 'ADM', date: 20261228 }], 'PT', 20261229, null), NOTE), false);
+  assert.equal(ES.dailyNeedsTeamConf(due, { ...NOTE, kind: 'eval' }), false);
 });

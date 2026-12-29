@@ -166,19 +166,43 @@
     return list[0] || null;
   }
   // The header WellSky shows on an open note: "Update to Form: <form> for <NAME> (MM/DD/YYYY)",
-  // or "Adding …" for a new one. -> { formCode, mode: 'update' | 'new' | 'open', name, date } or null.
+  // or "Adding <form> for <NAME> (MM/DD/YYYY)" for a new or copied one (Jake's screenshots,
+  // 12/28: Add and Copy look the same). Evals carry their code ([E79]); daily notes don't, so
+  // they're known by name: "Physical Therapy Note - LTCH" (E50), "Occupational Therapy Note - LTCH" (L84).
+  // -> { kind: 'eval' | 'daily', formCode, disc, mode: 'update' | 'new' | 'open', name, date } or null.
+  const DAILY = [
+    { re: /physical therapy note\s*-\s*ltch/i, formCode: 'E50', disc: 'PT' },
+    { re: /occupational therapy note\s*-\s*ltch/i, formCode: 'L84', disc: 'OT' },
+  ];
   function parseHeader(text) {
     const t = clean(text);
     const m = /\[(E79|E81)\]/i.exec(t);
-    if (!m) return null;
-    const mode = /update to form/i.test(t) ? 'update' : /\badding\b/i.test(t) ? 'new' : 'open';
-    const d = /\((\d{2})\/(\d{2})\/(\d{4})\)/.exec(t.slice(m.index));
-    const who = /\bfor\s+(.+?)\s*\(\d{2}\/\d{2}\/\d{4}\)/i.exec(t.slice(m.index));
-    return { formCode: m[1].toUpperCase(), mode, name: who ? who[1] : '', date: d ? Number(d[3] + d[1] + d[2]) : null };
+    const d0 = m ? null : DAILY.map(x => ({ x, i: t.search(x.re) })).filter(o => o.i >= 0).sort((a, b) => a.i - b.i)[0];
+    if (!m && !d0) return null;
+    const at = m ? m.index : d0.i;
+    // Whichever of "Update to Form" / "Adding" comes last before the form's name.
+    const head = t.slice(Math.max(0, at - 120), at).toLowerCase();
+    const u = head.lastIndexOf('update to form'), a = head.search(/\badding\b(?![\s\S]*\badding\b)/);
+    const mode = u < 0 && a < 0 ? 'open' : u > a ? 'update' : 'new';
+    const rest = t.slice(at);
+    const d = /\((\d{2})\/(\d{2})\/(\d{4})\)/.exec(rest);
+    const who = /\bfor\s+(.+?)\s*\(\d{2}\/\d{2}\/\d{4}\)/i.exec(rest);
+    const formCode = m ? m[1].toUpperCase() : d0.x.formCode;
+    return { kind: m ? 'eval' : 'daily', formCode, disc: m ? FORMS[formCode] : d0.x.disc, mode,
+      name: who ? who[1] : '', date: d ? Number(d[3] + d[1] + d[2]) : null };
+  }
+
+  /* ---------- the Weekly Team Conference on a daily note opened in WellSky ---------- */
+  // week: caseload-data.js teamConfWeek(). The note on screen (a parseHeader result) needs one when
+  // the week's is still due. Updating the note that already is this week's Team Conference: no.
+  function dailyNeedsTeamConf(week, header) {
+    if (!week || !header || header.kind !== 'daily') return false;
+    if (week.done && header.mode === 'update' && week.done.date === header.date) return false;
+    return !!week.due;
   }
 
   const api = { STEPS, FORMS, REQUIREMENTS, POC_TITLE, discOf, teamConfStep, weeklyStep, pocStep, pocInEvalStep, chargeStep, freqStep,
-    evalSteps, summary, findEvalNote, parseHeader };
+    evalSteps, summary, findEvalNote, parseHeader, dailyNeedsTeamConf };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WWPEvalSteps = api;
 })(typeof window !== 'undefined' ? window : globalThis);

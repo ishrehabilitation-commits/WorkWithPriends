@@ -9,20 +9,24 @@
  *     the Plan of Care - STG & LTG box show;
  *   - on Insert plan of care: the box's Plan of Care button > WellSky's Plan of Care
  *     window > tick Outcomes/Goals on the discipline's problem > Insert.
- * Events are "wwp:es2:*" (bump the number whenever this file changes: a page open
+ * Events are "wwp:es3:*" (bump the number whenever this file changes: a page open
  * before an update keeps the old bridge).
- *   wwp:es2:state {open, key, formCode, mode, name, noteDate, lv6, account, mrn, chartName, liveTeam}
+ *   wwp:es3:state {open, kind ('eval' | 'daily'), disc, panelId, key, formCode, mode, name, noteDate, lv6, account, mrn, chartName, liveTeam}
  *     sent whenever what's on screen changes. liveTeam: the "Team Conference Note"
  *     radio in that eval is checked (true / false), or null when it isn't on screen.
  *     autoTeam: true when this bridge just ticked it.
- *   wwp:es2:ping -> wwp:es2:pong, then the current state again.
- *   wwp:es2:insertPoc {disc, title} -> wwp:es2:status {msg, err} …, wwp:es2:insertedPoc {ok, error}
+ *   wwp:es3:ping -> wwp:es3:pong, then the current state again.
+ *   wwp:es3:insertPoc {disc, title} -> wwp:es3:status {msg, err} …, wwp:es3:insertedPoc {ok, error}
+ *   wwp:es3:dailyTeamConf {key, panelId, tc: {disc, sources, message}}: a PT/OT daily note opened in
+ *     WellSky (Add, Copy or Update; Jake, 12/28) while this week's Weekly Team Conference is due.
+ *     Once Missed Entire Session = No shows the Note Type boxes, a bar offers to tick Team
+ *     Conference, then the Team Conf walkthrough (modules/teamconf/bridge.js) steps through it.
  * The form-finding is the Team Conf bridge's (modules/teamconf/bridge.js): WellSky
  * keeps throwaway and hidden note tabs, so only a shown form panel counts.
  */
 (() => {
-  if (window.__wwpEvalStepsBridge2) return;
-  window.__wwpEvalStepsBridge2 = true;
+  if (window.__wwpEvalStepsBridge3) return;
+  window.__wwpEvalStepsBridge3 = true;
   const send = (type, detail) => document.dispatchEvent(new CustomEvent(type, { detail: JSON.stringify(detail) }));
 
   const TAB_ID = /^HCSclinicalformtab-\d+$/;
@@ -31,16 +35,8 @@
   function tabElOf(el) { for (let e = el; e && e !== document.body; e = e.parentElement) if (TAB_ID.test(e.id || '')) return e; return null; }
   const clean = s => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
 
-  // Same rules as evalsteps-data.js parseHeader (the page world doesn't load that file).
-  function parseHeader(text) {
-    const t = clean(text);
-    const m = /\[(E79|E81)\]/i.exec(t);
-    if (!m) return null;
-    const mode = /update to form/i.test(t) ? 'update' : /\badding\b/i.test(t) ? 'new' : 'open';
-    const d = /\((\d{2})\/(\d{2})\/(\d{4})\)/.exec(t.slice(m.index));
-    const who = /\bfor\s+(.+?)\s*\(\d{2}\/\d{2}\/\d{4}\)/i.exec(t.slice(m.index));
-    return { formCode: m[1].toUpperCase(), mode, name: who ? who[1] : '', date: d ? Number(d[3] + d[1] + d[2]) : null };
-  }
+  // The header rules are evalsteps-data.js's (loaded in this world too, before this file).
+  const parseHeader = text => (window.WWPEvalSteps ? window.WWPEvalSteps.parseHeader(text) : null);
 
   // The patient chart a note tab sits in: its ancestor whose Ext itemId is Emr_<lv6>_<acct>_<mrn>,
   // else the chart that's the active main tab.
@@ -97,7 +93,7 @@
     const chart = chartOf(tab) || {};
     // Tick Team Conference Note once per eval tab (Jake, 12/28). If the therapist unticks it, leave it.
     let autoTeam = false;
-    if (!ticked.has(tab.id)) {
+    if (h.kind === 'eval' && !ticked.has(tab.id)) {
       const r = teamRadio(el.id);
       if (r) {
         ticked.add(tab.id);
@@ -105,9 +101,9 @@
       }
     }
     current = { tab, el, h };
-    return { open: true, autoTeam, key: `${chart.account || ''}|${h.formCode}|${h.date || 'new'}|${tab.id}`, formCode: h.formCode, mode: h.mode,
+    return { open: true, kind: h.kind, disc: h.disc, panelId: el.id, autoTeam, key: `${chart.account || ''}|${h.formCode}|${h.date || 'new'}|${tab.id}`, formCode: h.formCode, mode: h.mode,
       name: h.name, noteDate: h.date, lv6: chart.lv6 || '', account: chart.account || '', mrn: chart.mrn || '', chartName: chart.name || '',
-      liveTeam: liveTeam(el.id) };
+      liveTeam: h.kind === 'eval' ? liveTeam(el.id) : null };
   }
 
   const ticked = new Set();
@@ -127,7 +123,7 @@
   }
 
   /* ---------- Insert plan of care ---------- */
-  const V = 'wwp:es2:';
+  const V = 'wwp:es3:';
   const read = e => { try { return JSON.parse(e.detail); } catch (err) { return {}; } };
   const status = (msg, err) => send(V + 'status', { msg, err: !!err });
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -231,6 +227,79 @@
     try { send(V + 'insertedPoc', await insertPoc(read(e))); }
     catch (err) { send(V + 'insertedPoc', { ok: false, error: err.message }); }
     finally { inserting = false; }
+  });
+
+  /* ---------- Weekly Team Conference on a daily note opened in WellSky ---------- */
+  // Same steps as the Caseload bridge's (modules/caseload/bridge.js watchTeamConf), for notes
+  // started in WellSky itself. A note the Caseload tab started with its own Team Conference
+  // prompt is left to it, so the question isn't asked twice.
+  let caseloadUntil = 0;
+  document.addEventListener('wwp:cl13:open', e => { try { if (JSON.parse(e.detail).teamConf) caseloadUntil = Date.now() + 120000; } catch (err) { /* ignore */ } });
+  const BAR_CSS = `.wwp-tcask{position:fixed;z-index:2147482995;left:50%;top:8px;transform:translateX(-50%);max-width:680px;
+    padding:9px 12px;border-radius:7px;background:#202124;color:#fff;font:13px/1.45 "Segoe UI",Arial,sans-serif;box-shadow:0 6px 18px rgba(0,0,0,.35)}
+    .wwp-tcask b{color:#fdd663}.wwp-tcask .r{display:flex;gap:6px;justify-content:flex-end;margin-top:7px}
+    .wwp-tcask button{border:0;border-radius:4px;padding:3px 10px;background:#3c4043;color:#fff;cursor:pointer;font-size:12px}
+    .wwp-tcask button.p{background:#fdd663;color:#202124;font-weight:600}`;
+  const boxText = c => clean(String(c.boxLabel || '').replace(/<[^>]*>/g, ' '));
+  // "Missed Entire Session?" is radio question 10331, answered No; the Note Type box "Team Conference" is 10270.
+  const missedNo = panel => Ext.ComponentQuery.query('radio').find(r => shownCmp(r) && nameOf(r).startsWith(panel + 'EMRQ') &&
+    /^no$/i.test(boxText(r)) && (/EMRQ\d{4}0010331/.test(nameOf(r)) || /missed entire session/i.test(String((r.up && r.up('fieldset') || {}).title || ''))));
+  const teamBox = panel => Ext.ComponentQuery.query('checkbox').find(c => !/radio/i.test(c.xtype || '') &&
+    nameOf(c).startsWith(panel + 'EMRQ') && /^team conference$/i.test(boxText(c)));
+  const watching = new Set();
+  async function watchDaily(p) {
+    if (watching.has(p.key)) return;
+    watching.add(p.key);
+    const end = Date.now() + 30 * 60000;
+    let asked = false;
+    while (Date.now() < end) {
+      await sleep(700);
+      const pel = document.getElementById(p.panelId);
+      if (!pel || !document.body.contains(pel)) return;         // the note closed
+      if (document.querySelector('.wwp-tcask')) continue;       // another prompt is up (Caseload's)
+      const no = missedNo(p.panelId);
+      if (!no || !no.getValue()) continue;
+      const box = teamBox(p.panelId);
+      if (!box || !shownCmp(box)) continue;
+      const ft = Ext.getCmp((tabElOf(pel) || {}).id || '') || null;
+      if (box.getValue()) { if (!asked) return; await runTc(ft, p.tc, '<b>Team Conference is ticked.</b>'); return; }
+      if (asked) continue;
+      asked = true;
+      if (!(await askTc(ft, p.tc)) || box.destroyed) return;
+      box.setValue(true);
+      await runTc(ft, p.tc, '<b>Ticked Team Conference.</b>');
+      return;
+    }
+  }
+  function askTc(ft, tc) {
+    if (!document.getElementById('wwp-tcask-css')) { const st = document.createElement('style'); st.id = 'wwp-tcask-css'; st.textContent = BAR_CSS; document.head.appendChild(st); }
+    document.querySelectorAll('.wwp-tcask').forEach(x => x.remove());
+    const esc = x => String(x == null ? '' : x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const bar = document.createElement('div');
+    bar.className = 'wwp-tcask';
+    bar.innerHTML = `<div><b>This week's ${esc(tc.disc)} Weekly Team Conference isn't done yet.</b> Add it to this note? ${esc(tc.message || '')}</div>
+      <div class="r"><button data-a="no">Not now</button><button class="p" data-a="yes">Add Team Conference</button></div>`;
+    document.body.appendChild(bar);
+    return new Promise(resolve => {
+      const done = v => { bar.remove(); resolve(v); };
+      bar.addEventListener('click', e => { const a = e.target.closest('[data-a]')?.dataset.a; if (a) done(a === 'yes'); });
+      if (ft && ft.on) ft.on('destroy', () => done(false));
+    });
+  }
+  async function runTc(ft, tc, intro) {
+    const UI = window.__wwpTeamConfUI;
+    if (!UI || !ft) return;
+    await sleep(500);
+    let shown = false;
+    for (let i = 0; i < 4 && !shown; i++) { shown = await UI.openTargetCat(ft, tc.disc); if (!shown) await sleep(800); }
+    const msg = `${intro} ${tc.message || ''}${shown ? '' : ` Click <b>${tc.disc} Weekly Team Conference Note</b> on the left, then press Check again.`}`;
+    UI.walkthrough(ft, tc.disc, msg, tc.sources || [], null);
+  }
+  document.addEventListener(V + 'dailyTeamConf', e => {
+    const p = read(e);
+    if (!p.key || !p.panelId || !p.tc) return;
+    if (p.mode === 'new' && Date.now() < caseloadUntil) return;   // the Caseload tab started it and asks itself
+    watchDaily(p).catch(err => console.info('[WWP evalsteps] team conf', err.message));
   });
 
   document.addEventListener(V + 'ping', () => { send(V + 'pong', {}); tick(true); });
