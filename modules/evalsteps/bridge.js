@@ -9,15 +9,15 @@
  *     the Plan of Care - STG & LTG box show;
  *   - on Insert plan of care: the box's Plan of Care button > WellSky's Plan of Care
  *     window > tick Outcomes/Goals on the discipline's problem > Insert.
- * Events are "wwp:es3:*" (bump the number whenever this file changes: a page open
+ * Events are "wwp:es4:*" (bump the number whenever this file changes: a page open
  * before an update keeps the old bridge).
- *   wwp:es3:state {open, kind ('eval' | 'daily'), disc, panelId, key, formCode, mode, name, noteDate, lv6, account, mrn, chartName, liveTeam}
+ *   wwp:es4:state {open, kind ('eval' | 'daily'), disc, panelId, key, formCode, mode, name, noteDate, lv6, account, mrn, chartName, liveTeam}
  *     sent whenever what's on screen changes. liveTeam: the "Team Conference Note"
  *     radio in that eval is checked (true / false), or null when it isn't on screen.
  *     autoTeam: true when this bridge just ticked it.
- *   wwp:es3:ping -> wwp:es3:pong, then the current state again.
- *   wwp:es3:insertPoc {disc, title} -> wwp:es3:status {msg, err} …, wwp:es3:insertedPoc {ok, error}
- *   wwp:es3:dailyTeamConf {key, panelId, tc: {disc, sources, message}}: a PT/OT daily note opened in
+ *   wwp:es4:ping -> wwp:es4:pong, then the current state again.
+ *   wwp:es4:insertPoc {disc, title} -> wwp:es4:status {msg, err} …, wwp:es4:insertedPoc {ok, error}
+ *   wwp:es4:dailyTeamConf {key, panelId, tc: {disc, sources, message}}: a PT/OT daily note opened in
  *     WellSky (Add, Copy or Update; Jake, 12/28) while this week's Weekly Team Conference is due.
  *     Once Missed Entire Session = No shows the Note Type boxes, a bar offers to tick Team
  *     Conference, then the Team Conf walkthrough (modules/teamconf/bridge.js) steps through it.
@@ -25,8 +25,8 @@
  * keeps throwaway and hidden note tabs, so only a shown form panel counts.
  */
 (() => {
-  if (window.__wwpEvalStepsBridge3) return;
-  window.__wwpEvalStepsBridge3 = true;
+  if (window.__wwpEvalStepsBridge4) return;
+  window.__wwpEvalStepsBridge4 = true;
   const send = (type, detail) => document.dispatchEvent(new CustomEvent(type, { detail: JSON.stringify(detail) }));
 
   const TAB_ID = /^HCSclinicalformtab-\d+$/;
@@ -35,8 +35,32 @@
   function tabElOf(el) { for (let e = el; e && e !== document.body; e = e.parentElement) if (TAB_ID.test(e.id || '')) return e; return null; }
   const clean = s => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
 
-  // The header rules are evalsteps-data.js's (loaded in this world too, before this file).
-  const parseHeader = text => (window.WWPEvalSteps ? window.WWPEvalSteps.parseHeader(text) : null);
+  // A copy of evalsteps-data.js's header rules (BEGIN/END kept identical; a test checks). Chrome
+  // won't load one file in both worlds, so the page world keeps its own.
+  const FORMS = { E79: 'PT', E81: 'OT' };
+  // BEGIN parseHeader
+  const DAILY = [
+    { re: /physical therapy note\s*-\s*ltch/i, formCode: 'E50', disc: 'PT' },
+    { re: /occupational therapy note\s*-\s*ltch/i, formCode: 'L84', disc: 'OT' },
+  ];
+  function parseHeader(text) {
+    const t = clean(text);
+    const m = /\[(E79|E81)\]/i.exec(t);
+    const d0 = m ? null : DAILY.map(x => ({ x, i: t.search(x.re) })).filter(o => o.i >= 0).sort((a, b) => a.i - b.i)[0];
+    if (!m && !d0) return null;
+    const at = m ? m.index : d0.i;
+    // Whichever of "Update to Form" / "Adding" comes last before the form's name.
+    const head = t.slice(Math.max(0, at - 120), at).toLowerCase();
+    const u = head.lastIndexOf('update to form'), a = head.search(/\badding\b(?![\s\S]*\badding\b)/);
+    const mode = u < 0 && a < 0 ? 'open' : u > a ? 'update' : 'new';
+    const rest = t.slice(at);
+    const d = /\((\d{2})\/(\d{2})\/(\d{4})\)/.exec(rest);
+    const who = /\bfor\s+(.+?)\s*\(\d{2}\/\d{2}\/\d{4}\)/i.exec(rest);
+    const formCode = m ? m[1].toUpperCase() : d0.x.formCode;
+    return { kind: m ? 'eval' : 'daily', formCode, disc: m ? FORMS[formCode] : d0.x.disc, mode,
+      name: who ? who[1] : '', date: d ? Number(d[3] + d[1] + d[2]) : null };
+  }
+  // END parseHeader
 
   // The patient chart a note tab sits in: its ancestor whose Ext itemId is Emr_<lv6>_<acct>_<mrn>,
   // else the chart that's the active main tab.
@@ -123,7 +147,7 @@
   }
 
   /* ---------- Insert plan of care ---------- */
-  const V = 'wwp:es3:';
+  const V = 'wwp:es4:';
   const read = e => { try { return JSON.parse(e.detail); } catch (err) { return {}; } };
   const status = (msg, err) => send(V + 'status', { msg, err: !!err });
   const sleep = ms => new Promise(r => setTimeout(r, ms));

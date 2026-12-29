@@ -159,7 +159,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.type !== "wwp:injectEvalSteps" || sender.id !== chrome.runtime.id || !sender.tab?.id) return;
   if (!/^https:\/\/[^/]+\.specialtycare\.wellsky\.com\//.test(sender.url ?? "")) return;
   chrome.scripting
-    .executeScript({ target: { tabId: sender.tab.id, frameIds: [sender.frameId ?? 0] }, files: ["modules/evalsteps/evalsteps-data.js", "modules/evalsteps/bridge.js"], world: "MAIN" })
+    .executeScript({ target: { tabId: sender.tab.id, frameIds: [sender.frameId ?? 0] }, files: ["modules/evalsteps/bridge.js"], world: "MAIN" })
+    .then(() => sendResponse({ ok: true }))
+    .catch((e) => sendResponse({ ok: false, error: e.message }));
+  return true;
+});
+
+// Eval Steps' rules for the dashboard (the extension's world), when a tab finds them missing.
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg?.type !== "wwp:injectEvalStepsRules" || sender.id !== chrome.runtime.id || !sender.tab?.id) return;
+  if (!/^https:\/\/[^/]+\.specialtycare\.wellsky\.com\//.test(sender.url ?? "")) return;
+  chrome.scripting
+    .executeScript({ target: { tabId: sender.tab.id, frameIds: [sender.frameId ?? 0] }, files: ["modules/evalsteps/evalsteps-data.js"] })
     .then(() => sendResponse({ ok: true }))
     .catch((e) => sendResponse({ ok: false, error: e.message }));
   return true;
