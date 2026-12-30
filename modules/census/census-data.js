@@ -303,7 +303,7 @@
     const discharges = (src.discharges || [])
       .filter(p => !EXCLUDED_TYPES.test(p.MMPCT1 || ''))
       .map(p => ({
-        acct: String(p.MMACCT), room: p.MMPRMN || '', name: titleName(p.MMNAME), age: p.MMPAGE ?? '', sex: p.MMPSEX || '',
+        acct: String(p.MMACCT), room: p.MMPRMN || '', name: titleName(p.MMNAME), rawName: p.MMNAME, age: p.MMPAGE ?? '', sex: p.MMPSEX || '',
         type: typeKey(p.MMPCT1), physician: p.PHY_AM || '', admitDate: p.MMADDT, dcDate: p.MMDSDT,
         dcTo: p.MMPDTO || '', dcStatus: p.MMDSST || '',
         expired: /expired|died|death/i.test((p.MMDSST || '') + ' ' + (p.MMPDTO || '')),
@@ -408,7 +408,8 @@
    *  - vitals out of range in the last 24 h: the worst reading of each (BP shown whole),
    *    pain once with its newest score, MAP when the latest in 24 h is < 65 or > 110
    *  - critical labs (newest value of each lab that's critical on its latest result)
-   *  - X-ray / ABG / restraint / venous doppler orders in the last 48 h (not discontinued)
+   *  - X-ray / ABG / restraint orders in the last 48 h (not discontinued)
+   *  Absolute holds are left out here; they come from scheduleHolds().
    * vitals = WWPVitals.evaluate() result, labList = WWPLabs.summarize(...).list,
    * orders = WWPConcernOrders.evaluate() result.
    * "BP:184/95, Pain: 6, Glu 410, X-RAY Chest, ABG" */
@@ -423,10 +424,26 @@
     const part = String(o.name).match(/X-?\s?RAY\s+([A-Za-z]+)/i);
     return part ? `X-RAY ${properWord(part[1])}` : 'X-RAY';
   }
+  /* Absolute therapy holds (Jake, 2026-12-30): bad blood gas, K, Hgb, flu, COVID, RSV, TB,
+   * a DVT study, a CT. These go on the "HOLD:" line and move the patient to Medical holds;
+   * everything else stays a red check-with-nursing flag. Lab cutoffs are labs.js's 'hold' level
+   * (Hgb < 7, K < 3.0 or > 5.5, PO2 < 55, PCO2 > 60 with pH < 7.30, a positive test). */
+  const HOLD_LABS = ['Hgb', 'K', 'PO2', 'PCO2', 'Flu A', 'Flu B', 'COVID', 'RSV'];
+  const HOLD_ORDERS = ['dvt', 'ct', 'tb'];
+  const isHoldLab = f => f.latest && f.level === 'hold' && HOLD_LABS.includes(f.label);
+  const isHoldOrder = o => !o.stopped && HOLD_ORDERS.includes(o.key);
+  function scheduleHolds(labList, orders) {
+    const out = [];
+    const add = t => { if (!out.includes(t)) out.push(t); };
+    for (const f of labList || []) if (isHoldLab(f)) add(`${f.label} ${f.value}`);
+    for (const o of orders || []) if (isHoldOrder(o)) add(orderFlag(o));
+    return out.join(', ');
+  }
   function scheduleFlags(vitals, labList, orders, now = new Date()) {
     const out = [], seen = new Set();
     const add = (key, text) => { if (!seen.has(key)) { seen.add(key); out.push(text); } };
-    const labs = (labList || []).filter(f => f.latest && f.level !== 'check');
+    const labs = (labList || []).filter(f => f.latest && f.level !== 'check' && !isHoldLab(f));
+    orders = (orders || []).filter(o => !isHoldOrder(o));
     const labLabels = new Set(labs.map(f => f.label));
     if (vitals) {
       const groups = worstByGroup(vitals.abnormal || []);
@@ -458,13 +475,23 @@
     return m;
   }
 
-  const SCHEDULE_COLS = ['room', 'A', 'C', 'F', 'G', 'H', 'I', 'J', 'K', 'M', 'N', 'P', 'acct', 'flags'];
+  // flags/hold/code/mob are for the Team sheets only (BuildTeamSheets); older macros ignore them.
+  const SCHEDULE_COLS = ['room', 'A', 'C', 'F', 'G', 'H', 'I', 'J', 'K', 'M', 'N', 'P', 'acct', 'flags', 'hold', 'code', 'mob'];
+  // Recent discharges ride on the first line as dc=room;name;mm/dd;to|room;name;... so a macro
+  // that doesn't know them simply skips them (it only reads fillBlanks= from that line).
+  function dischargeField(list) {
+    const f = v => String(v ?? '').replace(/[;|\t\r\n\\]/g, ' ').trim();
+    const items = (list || []).filter(d => d.dcDate).map(d =>
+      [scheduleRoom(d.room), scheduleName(d.rawName || d.name, d.age, d.sex), mmdd(d.dcDate), d.dcTo || d.dcStatus].map(f).join(';'));
+    return items.length ? '\tdc=' + items.join('|') : '';
+  }
   // opts.fillBlanksOnly: when the room already has this patient, the macro only fills empty cells.
-  // opts.extras(acct) -> { flags } text for the Team sheets (from the per-patient details).
+  // opts.extras(acct) -> { flags, hold, code, mob } for the Team sheets (from the per-patient details).
+  // opts.discharges: recent discharges (loadCensus) for the Team sheets' Discharged section.
   function scheduleTsv(patients, facility, now = new Date(), opts = {}) {
     const esc = v => String(v ?? '').replace(/\\/g, '\\\\').replace(/\t/g, ' ').replace(/\r?\n/g, '\\n');
     const rows = patients.map(p => ({ ...scheduleRow(p), ...(opts.extras ? opts.extras(p.acct) : {}) }));
-    const flags = opts.fillBlanksOnly ? '\tfillBlanks=1' : '';
+    const flags = (opts.fillBlanksOnly ? '\tfillBlanks=1' : '') + dischargeField(opts.discharges);
     return [`#WELLSKY-SCHEDULE\tv1\t${facility}\t${now.toISOString()}${flags}`, SCHEDULE_COLS.join('\t'),
       ...rows.map(r => SCHEDULE_COLS.map(c => esc(r[c])).join('\t'))].join('\r\n');
   }
@@ -472,7 +499,7 @@
   const api = {
     RS, DATAHUB_URL, HXHFRPT_URL, ORDERS_URL, buildOrdersBody, buildConsultsBody, consultPhysiatrist, parseOrders, orderInfo, FACILITIES, EVAL_FORMS, HX_QUESTIONS, PATIENT_FIELDS, TYPE_LABEL,
     ymd, daysAgoYmd, fmtDate, daysBetween, buildDataHubBody, patientListQuery, evalFormQuery, parseDataHub,
-    buildHxBody, parseHx, parseFmp, scheduleRow, scheduleTsv, scheduleFlags, scheduleName, scheduleRoom, mergeData, typeKey, toCsv, CENSUS_COLUMNS, DISCHARGE_COLUMNS,
+    buildHxBody, parseHx, parseFmp, scheduleRow, scheduleTsv, scheduleFlags, scheduleHolds, scheduleName, scheduleRoom, mergeData, typeKey, toCsv, CENSUS_COLUMNS, DISCHARGE_COLUMNS,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WWPCensus = api;

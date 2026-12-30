@@ -52,13 +52,13 @@ test('request bodies carry the session token and categories', () => {
 test('chemistry and hemoglobin thresholds', () => {
   const f = run({
     Sodium: ['124&nbsp; L', '156&nbsp; H', '125&nbsp; L'],
-    Potassium: ['3.0&nbsp; L', '6.0&nbsp; H', '3.1&nbsp;'],
+    Potassium: ['2.9&nbsp; L', '5.6&nbsp; H', '3.0&nbsp;'],
     Glucose: ['69&nbsp; L', '301&nbsp; H', '300&nbsp; H'],
     'Glucose, Urine': ['Negative&nbsp;'],
     Hemoglobin: ['7.5&nbsp; L', '6.9&nbsp; L', '8.0&nbsp; L'],
   });
   assert.deepEqual(pick(f, 'Na'), [['124', '11/24', 'hold', true], ['156', '11/22', 'hold', false]]);
-  assert.deepEqual(pick(f, 'K'), [['3.0', '11/24', 'hold', true], ['6.0', '11/22', 'hold', false]]);
+  assert.deepEqual(pick(f, 'K'), [['2.9', '11/24', 'hold', true], ['5.6', '11/22', 'hold', false]]);
   assert.deepEqual(pick(f, 'Glu'), [['69', '11/24', 'hold', true], ['301', '11/22', 'hold', false]]);
   assert.deepEqual(pick(f, 'Hgb'), [['7.5', '11/24', 'flag', true], ['6.9', '11/22', 'hold', false]]);
 });

@@ -19,20 +19,16 @@ Option Explicit
 ' With "Same patient in room: only fill blanks" ticked in the Census tab, a row
 ' that already has the same patient only gets its empty cells filled.
 '
-' After a clean update it undoes last run's Team sheet layout, runs
-' Run_All_Macros (which clears and refills Team 1-3 in place), then lays out the Team 1-3
-' sheets: each patient on two half-height rows, and on the second row, in D, a bold
-' flags line (abnormal vitals in the last 24 h, critical labs, X-ray/ABG orders).
+' After a clean update it keeps the export's Team sheet values (code status, holds, flags,
+' mobility) and runs BuildTeamSheets (module Team_Sheets), which lays out Team 1-4.
+' Run_All_Macros / Schedule_By_Teams are no longer run; they stay in the workbook.
+' A patient who left the census and had a team (column M) is logged for the Team
+' sheets' Discharged section before the row is cleared.
 '**************************************************************************
 
 Private Const TAG As String = "#WELLSKY-SCHEDULE"
 Private Const MAX_ROW As Long = 200
-Private Const TEAM_SHEETS As String = "Team 1,Team 2,Team 3"
-Private Const LAST_TEAM_COL As Long = 16          ' P
 Private Const LAST_SCHED_COL As Long = 16         ' P, last patient column on the schedule sheets
-Private Const FLAGS_FONT_SIZE As Long = 9
-Private Const FLAGS_COLOR As Long = &H1C1CA0      ' dark red (BGR); 0 for black
-Private layoutError As String
 
 Public Sub UpdateFromWellSky()
     Dim txt As String, lines() As String, hdr() As String, f() As String
@@ -69,6 +65,12 @@ Public Sub UpdateFromWellSky()
     lines = Split(txt, vbLf)
     If UBound(lines) < 1 Then Exit Sub
     fillBlanks = InStr(lines(0), vbTab & "fillBlanks=1") > 0
+    ' Recent discharges (dc=...) for the Team sheets' Discharged section.
+    hdr = Split(lines(0), vbTab)
+    TS_SetDischarges ""
+    For j = 0 To UBound(hdr)
+        If Left$(hdr(j), 3) = "dc=" Then TS_SetDischarges Unescape(Mid$(hdr(j), 4))
+    Next j
     hdr = Split(lines(1), vbTab)
     Set data = CreateObject("Scripting.Dictionary")
     Set seen = CreateObject("Scripting.Dictionary")
@@ -178,9 +180,10 @@ Public Sub UpdateFromWellSky()
     ' New patient in the room: clear the old one first so nothing carries over.
     For Each item In toReplace
         Set ws = tgt(item(0))
-        ClearPatientRow ws, CLng(item(1))
         rk = item(0) & "|" & item(1)
         res = outcome(rk)
+        If res(0) = "gone" Then TS_LogDischarge ws.Cells(CLng(item(1)), "A").Value & "", CStr(item(2)), ws.Cells(CLng(item(1)), "M").Value
+        ClearPatientRow ws, CLng(item(1))
         If moveIn.Exists(rk) Then
             ' The new patient came from another room (listed under Moved).
             If res(0) = "gone" Then clearedList = clearedList & vbLf & "   " & item(2) & ":  " & OneLine(item(3))
@@ -244,6 +247,7 @@ Public Sub UpdateFromWellSky()
                         " - " & res(1) & ". Row left as it is."
             checks = checks + 1
         Else
+            If res(0) = "gone" Then TS_LogDischarge ws.Cells(CLng(item(1)), "A").Value & "", CStr(item(2)), ws.Cells(CLng(item(1)), "M").Value
             ClearPatientRow ws, CLng(item(1))
             cleared = cleared + 1
             If res(0) = "gone" Then clearedList = clearedList & vbLf & "   " & item(2) & ":  " & IIf(item(3) = "", "(no name)", OneLine(item(3)))
@@ -478,231 +482,15 @@ Private Function FontRuns(ByVal c As Range) As Variant
 Done:
 End Function
 
-'--- after the update: the workbook's own macros, then the Team sheet layout ---
+'--- after the update: the Team sheets ---
 Private Function FinishSchedule(data As Object) As String
-    Dim sheetList As Variant, i As Long, ws As Worksheet, out As String, n As Long
-
-    ' Run_All_Macros clears and refills the Team sheets in place, so last run's extra
-    ' column and rows have to go first or its rows would land one column off.
-    sheetList = Split(TEAM_SHEETS, ",")
-    For i = 0 To UBound(sheetList)
-        Set ws = Nothing
-        On Error Resume Next
-        Set ws = ThisWorkbook.Worksheets(sheetList(i))
-        On Error GoTo 0
-        If Not ws Is Nothing Then
-            If Not UndoTeamLayout(ws) Then
-                FinishSchedule = vbLf & vbLf & "Couldn't undo the old layout on " & sheetList(i) & ": " & layoutError & _
-                                 vbLf & "Run_All_Macros was not run."
-                Exit Function
-            End If
-        End If
-    Next i
-
-    On Error Resume Next
-    Application.Run "'" & ThisWorkbook.Name & "'!Run_All_Macros"
-    If Err.Number <> 0 Then
-        FinishSchedule = vbLf & vbLf & "Run_All_Macros stopped: " & Err.Description & vbLf & "Team sheets were not laid out."
-        Err.Clear
-        Exit Function
-    End If
-    On Error GoTo 0
-
-    For i = 0 To UBound(sheetList)
-        Set ws = Nothing
-        On Error Resume Next
-        Set ws = ThisWorkbook.Worksheets(sheetList(i))
-        On Error GoTo 0
-        If ws Is Nothing Then
-            out = out & vbLf & "   " & sheetList(i) & ": sheet not found"
-        Else
-            n = LayoutTeamSheet(ws, data)
-            If n = -1 Then
-                out = out & vbLf & "   " & sheetList(i) & ": already laid out, left as is"
-            ElseIf n = -2 Then
-                out = out & vbLf & "   " & sheetList(i) & ": stopped on an error: " & layoutError
-            Else
-                out = out & vbLf & "   " & sheetList(i) & ": " & n & " patient(s)"
-            End If
-        End If
-    Next i
-    FinishSchedule = vbLf & vbLf & "Ran Run_All_Macros. Team sheets:" & out
-End Function
-
-' Lays out one Team sheet. Returns the number of patient rows, -1 if it was laid out
-' already, or -2 on an error (see layoutError).
-Private Function LayoutTeamSheet(ws As Worksheet, data As Object) As Long
-    Dim hdr As Long, endRow As Long, r As Long, k As Long, h As Double
-    Dim patRows As Collection, wasProtected As Boolean, rec As Object
-    Dim alerts As Boolean
-
-    hdr = FindPatientHeader(ws)
-    If hdr = 0 Then Exit Function
-
-    ' Patients end at the repeated "Patient" header; without one, at the first empty name.
-    For r = hdr + 1 To MAX_ROW
-        If IsPatientHeader(ws, r) Then endRow = r: Exit For
-    Next r
-    Set patRows = New Collection
-    For r = hdr + 1 To IIf(endRow > 0, endRow - 1, MAX_ROW)
-        If Len(Trim$(ws.Cells(r, "A").Value & "")) > 0 Then
-            patRows.Add r
-        ElseIf endRow = 0 And patRows.Count > 0 Then
-            Exit For
-        End If
-    Next r
-    If patRows.Count = 0 Then Exit Function
-    If IsFlagsRow(ws, patRows(1) + 1) Then LayoutTeamSheet = -1: Exit Function
-
-    alerts = Application.DisplayAlerts
     On Error GoTo Fail
-    wasProtected = ws.ProtectContents
-    If wasProtected Then ws.Unprotect
-    Application.DisplayAlerts = False   ' merging asks before dropping empty cells
-
-    ' Bottom-up so row numbers above stay put. Each patient gets a second, flags row:
-    ' every column but D merges down, and D on the new row holds the flags.
-    For k = patRows.Count To 1 Step -1
-        r = patRows(k)
-        Set rec = FindPatient(data, ws.Cells(r, "B").Value & "", ws.Cells(r, "A").Value & "")
-        h = ws.Rows(r).RowHeight
-        ws.Rows(r + 1).Insert Shift:=xlDown, CopyOrigin:=xlFormatFromLeftOrAbove
-        ws.Rows(r).RowHeight = h / 2
-        ws.Rows(r + 1).RowHeight = h / 2
-        MergeDown ws, r
-        ' No line between the diagnosis and its flags row: D reads as one box per patient.
-        ws.Cells(r, "D").Borders(xlEdgeBottom).LineStyle = xlNone
-        ws.Cells(r + 1, "D").Borders(xlEdgeTop).LineStyle = xlNone
-        WriteFlags ws.Cells(r + 1, "D"), Field(rec, "flags")
-    Next k
-
-    Application.DisplayAlerts = alerts
-    If wasProtected Then ws.Protect
-    LayoutTeamSheet = patRows.Count
+    TS_SaveImport data
+    FinishSchedule = BuildTeamSheetsQuiet()
+    shPatientRooms.Activate
     Exit Function
-
 Fail:
-    layoutError = Err.Description
-    Application.DisplayAlerts = alerts
-    If wasProtected Then ws.Protect
-    LayoutTeamSheet = -2
-End Function
-
-' Puts a Team sheet back the way Run_All_Macros expects it: removes each patient's
-' flags row and restores the row height. Sheets laid out by the older version (column D
-' split into D:E) also lose column E. Deleting whole rows and columns shrinks the merges
-' with them. Does nothing if the sheet isn't laid out.
-Private Function UndoTeamLayout(ws As Worksheet) As Boolean
-    Dim hdr As Long, endRow As Long, r As Long, h As Double, w As Double
-    Dim wasProtected As Boolean, alerts As Boolean, splitDE As Boolean
-
-    UndoTeamLayout = True
-    hdr = FindPatientHeader(ws)
-    If hdr = 0 Then Exit Function
-    splitDE = ws.Cells(hdr, "D").MergeArea.Columns.Count > 1
-
-    ' Only the patient rows: up to the repeated "Patient" header, or the first empty name.
-    For r = hdr + 1 To hdr + 2 * MAX_ROW
-        If IsPatientHeader(ws, r) Then Exit For
-        If Len(Trim$(ws.Cells(r, "A").Value & "")) = 0 And Not ws.Cells(r, "A").MergeCells Then Exit For
-    Next r
-    endRow = r
-
-    alerts = Application.DisplayAlerts
-    On Error GoTo Fail
-    wasProtected = ws.ProtectContents
-    If wasProtected Then ws.Unprotect
-    Application.DisplayAlerts = False
-
-    For r = endRow - 1 To hdr + 2 Step -1
-        If IsFlagsRow(ws, r) Then
-            h = ws.Rows(r - 1).RowHeight + ws.Rows(r).RowHeight
-            ws.Rows(r).Delete
-            ws.Rows(r - 1).RowHeight = h
-        End If
-    Next r
-
-    If splitDE Then
-        w = ws.Columns("D").ColumnWidth + ws.Columns("E").ColumnWidth
-        ws.Columns("E").Delete
-        ws.Columns("D").ColumnWidth = w
-    End If
-
-    Application.DisplayAlerts = alerts
-    If wasProtected Then ws.Protect
-    Exit Function
-
-Fail:
-    layoutError = Err.Description
-    Application.DisplayAlerts = alerts
-    If wasProtected Then ws.Protect
-    UndoTeamLayout = False
-End Function
-
-Private Function FindPatientHeader(ws As Worksheet) As Long
-    Dim r As Long
-    For r = 1 To MAX_ROW
-        If IsPatientHeader(ws, r) Then FindPatientHeader = r: Exit Function
-    Next r
-End Function
-
-' A flags row is the lower half of a two-row merge in column A.
-Private Function IsFlagsRow(ws As Worksheet, ByVal r As Long) As Boolean
-    With ws.Cells(r, "A").MergeArea
-        IsFlagsRow = (.Row = r - 1 And .Rows.Count = 2)
-    End With
-End Function
-
-Private Function IsPatientHeader(ws As Worksheet, ByVal r As Long) As Boolean
-    IsPatientHeader = StrComp(Trim$(ws.Cells(r, "A").Value & ""), "Patient", vbTextCompare) = 0
-End Function
-
-' Every column of row r except D merges with the new row below it.
-Private Sub MergeDown(ws As Worksheet, ByVal r As Long)
-    Dim c As Long, m As Range, last As Long
-    c = 1
-    Do While c <= LAST_TEAM_COL
-        If c = 4 Then
-            c = c + 1
-        Else
-            Set m = ws.Cells(r, c).MergeArea
-            last = m.Column + m.Columns.Count - 1
-            If last > LAST_TEAM_COL Then last = LAST_TEAM_COL
-            ws.Range(ws.Cells(r, m.Column), ws.Cells(r + 1, last)).Merge
-            c = last + 1
-        End If
-    Loop
-End Sub
-
-' The flags line ("BP:184/95, Pain: 6, Glu 410, X-RAY Chest, ABG") in bold dark red.
-' Blank text leaves the cell empty.
-Private Sub WriteFlags(c As Range, ByVal text As String)
-    c.ClearContents
-    c.HorizontalAlignment = xlLeft
-    c.VerticalAlignment = xlCenter
-    c.WrapText = False
-    c.Font.Size = FLAGS_FONT_SIZE
-    c.Font.Bold = True
-    c.Font.Italic = False
-    c.Font.Color = FLAGS_COLOR
-    If text <> "" Then c.Value = text
-End Sub
-
-' The export row for a Team sheet row: by room, checked against the name; else by name.
-Private Function FindPatient(data As Object, ByVal room As String, ByVal nm As String) As Object
-    Dim key As Variant
-    key = RoomKey(room)
-    If data.Exists(key) Then
-        If NameKey(data(key)("A")) = NameKey(nm) Then Set FindPatient = data(key): Exit Function
-    End If
-    For Each key In data.Keys
-        If NameKey(data(key)("A")) = NameKey(nm) Then Set FindPatient = data(key): Exit Function
-    Next key
-End Function
-
-Private Function Field(rec As Object, ByVal nm As String) As String
-    If rec Is Nothing Then Exit Function
-    If rec.Exists(nm) Then Field = rec(nm)
+    FinishSchedule = vbLf & vbLf & "Team sheets stopped on an error: " & Err.Description
 End Function
 
 '--- write one cell according to the export's conventions ---

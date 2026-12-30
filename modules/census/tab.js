@@ -13,6 +13,7 @@
   const LABS = window.WWPLabs;
   const VIT = window.WWPVitals;
   const CORD = window.WWPConcernOrders;
+  const MOB = window.WWPMobility;
   const TYPES = [['LTCH', 'LTAC'], ['Rehab', 'IRF'], ['BHS', 'Geri-Psych'], ['Other', 'Other']];
   const DISC = ['PT', 'OT', 'ST'];
   // Clickable count tiles. Therapy tiles are OR'd (a patient shows if any active one matches);
@@ -22,7 +23,9 @@
   const { getSession, getUserId, json, loadCensus } = window.WWPWellSky;
 
   // Per patient, after the census loads: critical labs (HOHLABCAT for the categories,
-  // then HOHLRSLT from the admit date to today) and vitals (HOHSVTSDJ, last 7 days).
+  // then HOHLRSLT from the admit date to today), vitals (HOHSVTSDJ, last 7 days), orders
+  // (HOHLOAC: the 48 h watch list and the code status) and mobility for the Team sheets
+  // (HXHFRPT, PT eval + weekly team conference since admit).
   // A few patients at a time so WellSky isn't flooded.
   async function loadDetails(patients, fac, want, onResult, isCurrent) {
     const { token } = await getSession();
@@ -38,7 +41,14 @@
     async function orders(p) {
       const res = await json(CORD.ORDERS_URL, CORD.buildOrdersBody({ userId, token, facility: fac, account: p.acct }));
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return CORD.evaluate(CORD.parseOrders(res.text));
+      const list = CORD.parseOrders(res.text);
+      return { recent: CORD.evaluate(list), code: CORD.codeStatus(list) };
+    }
+    async function mobility(p) {
+      const from = Number(p.admitDate) || WS.daysAgoYmd(60);
+      const res = await json(MOB.HXHFRPT_URL, MOB.buildMobilityBody({ userId, token, facility: fac, account: p.acct, from, to: today }));
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return MOB.summarize(MOB.parseMobility(res.text));
     }
     async function labs(p) {
       const ids = { userId, token, facility: fac, account: p.acct, mrn: p.mrn };
@@ -58,7 +68,9 @@
         await Promise.all([
           want.labs && labs(p).then(f => { out.flags = f; }, e => { out.error = e.message; }),
           want.vitals && vitals(p).then(v => { out.vitals = v; }, e => { out.vitalsError = e.message; }),
-          want.orders && orders(p).then(o => { out.orders = o; }, e => { out.ordersError = e.message; }),
+          // Always: the code status and the Team sheet holds (DVT study, CT, TB) come from the orders.
+          orders(p).then(o => { out.orders = o.recent; out.code = o.code; }, e => { out.ordersError = e.message; }),
+          mobility(p).then(m => { out.mobility = m; }, e => { out.mobilityError = e.message; }),
         ]);
         onResult(p.acct, out);
       }
@@ -199,6 +211,13 @@
       const body = vitalsLine(L) + labsLine(L) + ordersLine(L);
       return body ? `<tr class="cz-labrow"><td colspan="13">${body}</td></tr>` : '';
     }
+    // Code status from the Code Status orders; no order at all is shown loudly, never as Full.
+    function codeTag(r) {
+      const c = state.labs.get(r.acct)?.code;
+      if (!c) return '';
+      if (c === 'NONE') return ' <span class="cz-tag need" title="No Code Status order in WellSky">NO CODE</span>';
+      return ` <span class="cz-tag${c === 'FULL' ? '' : ' need'}" title="Code Status order">${esc(c)}</span>`;
+    }
     const labHold = r => { const f = labFlags(state.labs.get(r.acct)); return !!f && f.some(x => x.latest && x.level === 'hold'); };
     const hasOrders = r => (state.labs.get(r.acct)?.orders?.length || 0) > 0;
     const vitalsAbn = r => (state.labs.get(r.acct)?.vitals?.abnormal.length || 0) > 0;
@@ -272,8 +291,9 @@
       $('.cz-census tbody').innerHTML = visiblePatients().map(r => { const lr = labsRow(r); return `
         <tr class="t-${r.type}${lr ? ' has-labs' : ''}">
           <td class="cz-room">${esc(r.room || '—')}</td>
-          <td><div class="cz-name">${esc(r.name)}</div>
-            <div class="cz-sub">${esc(r.age)}${esc(r.sex[0] || '')} · Acct ${esc(r.acct)}${r.mrn ? ' · MRN ' + esc(r.mrn) : ''}</div></td>
+          <td><div class="cz-name">${esc(r.name)}${codeTag(r)}</div>
+            <div class="cz-sub">${esc(r.age)}${esc(r.sex[0] || '')} · Acct ${esc(r.acct)}${r.mrn ? ' · MRN ' + esc(r.mrn) : ''}</div>
+            ${state.labs.get(r.acct)?.mobility ? `<div class="cz-sub">${esc(state.labs.get(r.acct).mobility)}</div>` : ''}</td>
           <td><span class="cz-type">${esc(WS.TYPE_LABEL[r.type])}</span></td>
           <td><div>${esc(short(r.admitDate))} <span class="cz-muted">· day ${esc(r.los)}</span></div>
             <div class="cz-sub" title="${esc(r.admitFromType)}">${esc(r.admitFrom || '—')}</div></td>
@@ -322,7 +342,7 @@
     async function refreshLabs() {
       const gen = ++state.labGen;
       state.labs = new Map();
-      if ((!settings.labs && !settings.vitals && !settings.orders) || !state.loaded) { state.labsBusy = false; render(); return; }
+      if (!state.loaded) { state.labsBusy = false; render(); return; }
       state.labsBusy = true;
       render();
       let pending = 0;
@@ -353,10 +373,14 @@
       return {
         flags: WS.scheduleFlags(settings.vitals ? L?.vitals : null, flags ? LABS.summarize(flags).list : [],
           settings.orders ? L?.orders : []),
+        // Absolute holds use the orders and labs whatever the display toggles say.
+        hold: WS.scheduleHolds(flags ? LABS.summarize(flags).list : [], L?.orders || []),
+        code: L ? (L.code || (L.ordersError ? '' : 'NONE')) : '',
+        mob: L?.mobility || '',
       };
     };
     const schedText = () => WS.scheduleTsv(state.patients, state.facility, new Date(),
-      { fillBlanksOnly: settings.fillBlanksOnly, extras: schedExtras });
+      { fillBlanksOnly: settings.fillBlanksOnly, extras: schedExtras, discharges: state.discharges });
 
     const saveSettings = () => chrome.storage.sync.set({ census: settings });
     view.addEventListener('submit', e => { e.preventDefault(); refresh(); });

@@ -2,6 +2,7 @@
  * HOHLOAC lists a patient's orders (with history), one LOACDATA entry each.
  * We match ORDERPROCDESC (the order's name, not the free-text description,
  * which says things like "intravenously") against the watch list below.
+ * The same call gives the patient's code status (codeStatus).
  * Pure functions only (no chrome.* calls) so it can be tested in Node. */
 (function (root) {
   'use strict';
@@ -14,7 +15,11 @@
     { key: 'abg', label: 'ABG', re: /Arterial\s+Blood\s+Gas/i },
     { key: 'restraint', label: 'Restraints', re: /Q2H\s+Restraint\s+Check|Restraint\s+Placement/i },
     { key: 'dvt', label: 'Venous doppler', re: /VENOUS\s+(UPPER|LOWER)/i },
+    { key: 'ct', label: 'CT', re: /^CTA?\b|\bCTA?\s+(SCAN|HEAD|BRAIN|CHEST|ABD|ABDOMEN|PELVIS|SPINE|NECK|ANGIO)|COMPUTED\s+TOMOGRAPHY/i },
+    { key: 'tb', label: 'TB test', re: /QUANTIFERON|TUBERCUL|\bTB\b|\bAFB\b|\bPPD\b/i },
   ];
+  // Team sheet absolute holds among the watched orders (Jake, 2026-12-30): DVT study, CT, TB.
+  const HOLD_KEYS = ['dvt', 'ct', 'tb'];
 
   function buildOrdersBody({ userId, token, facility, account }) {
     return JSON.stringify({
@@ -62,9 +67,28 @@
     return out.sort((a, b) => b.at - a.at);
   }
 
+  /**
+   * The patient's code status from the Code Status orders (INDEXDESC "Code Status"), newest
+   * order that isn't ended. 'FULL', 'DNR', 'DNI', 'DNR/DNI', the order's own text for anything
+   * else, or 'NONE' when there's no code order at all (staff then have to be told).
+   */
+  const ENDED = /discontinu|cancel|complete|expire|void|inactive/i;
+  function codeStatus(orders) {
+    const list = (orders || []).filter(o => /code\s*status/i.test(strip(o.INDEXDESC)) && !ENDED.test(strip(o.STATUS)));
+    if (!list.length) return 'NONE';
+    const at = o => (Number(o.ORDERDATE) || 0) * 1e4 + (Number(o.ORDERTIME) || 0);
+    const t = strip(list.sort((a, b) => at(b) - at(a))[0].ORDERPROCDESC);
+    const dnr = /\bDNR\b|do\s+not\s+resus/i.test(t), dni = /\bDNI\b|do\s+not\s+intub/i.test(t);
+    if (dnr && dni) return 'DNR/DNI';
+    if (dnr) return 'DNR';
+    if (dni) return 'DNI';
+    if (/full\s*code/i.test(t)) return 'FULL';
+    return t.slice(0, 12) || 'NONE';
+  }
+
   const csvText = list => list.map(o => `${o.name} (${o.stamp}${o.status ? ', ' + o.status : ''})`).join('; ');
 
-  const api = { ORDERS_URL, WINDOW_HOURS, WATCH, buildOrdersBody, parseOrders, evaluate, csvText };
+  const api = { ORDERS_URL, WINDOW_HOURS, WATCH, HOLD_KEYS, buildOrdersBody, parseOrders, evaluate, codeStatus, csvText };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WWPConcernOrders = api;
 })(typeof self !== 'undefined' ? self : this);
