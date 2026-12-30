@@ -395,11 +395,12 @@ the helper in `updater/` and reloads the extension. To ship an update, bump
   hidden sheet `WWP DC Log`). A new eval (no eval date in P) is a light blue row
   marked NEW. Code status comes from the patient's open Code Status order
   (FULL, DNR, DNI, DNR/DNI); no order shows as a red NO CODE, never as Full, and
-  `?` means the orders couldn't be loaded. Precautions keep only the items that
-  matter for therapy (seizures, wounds, HD with its days, CVA, PEG/NPO, trach,
-  vent, contractures, falls, fractures and weight bearing, amputations,
-  isolation, devices, behavior...) cut at the last comma that fits the column;
-  the full text stays on the schedule sheet. The second line holds
+  `?` means the orders couldn't be loaded. Precautions keep only the items on
+  the workbook's **Dx List** sheet (made with the starting list on the first run,
+  then edited there: words to look for in column A, what to show in B, `*` for
+  the item as written; shortenings like Subarachnoid Hemorrhage -> SAH in D:E),
+  in proper case, cut at the last comma that fits the column; the full text
+  stays on the schedule sheet. The second line holds
   `HOLD: <why>` for an absolute hold (Hgb < 7, K < 3.0 or > 5.5, PO2 < 55,
   PCO2 > 60 with pH < 7.30, positive flu/COVID/RSV, and DVT study, CT or TB test
   orders from the last 48 hours), which also moves the patient to Medical holds
