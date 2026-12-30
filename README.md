@@ -382,18 +382,36 @@ the helper in `updater/` and reloads the extension. To ship an update, bump
   has the same patient only gets its empty cells filled. Column C is the primary
   doctor's last name (first word before the comma), plus a second line only for
   a physiatrist (Gurwara), taken from the co-physician or a Physiatry Consult
-  order (CON019). After a clean update the macro runs the workbook's
-  `Run_All_Macros`, then lays out the **Team 1-3** sheets: each patient takes two
-  half-height rows (every column but D merged down), and D on the second row holds
-  a bold dark-red flags line with only what's wrong: vitals out of range in the
-  last 24 hours (BP shown whole, pain once with its newest score, MAP < 65 or > 110),
-  critical labs, and X-ray/ABG/restraint/venous doppler orders from the last 48
-  hours, e.g. `BP:184/95, Pain: 6, Glu 410, X-RAY Chest, ABG`. These come from the
-  Census tab's Vitals, Critical labs and Orders 48h pulls, so let those finish
-  before **Copy for Schedule**.
-  Because `Run_All_Macros` clears and refills the Team sheets in place, the macro
-  first undoes the previous layout (removes the flags rows, and column E from the
-  older split-D layout).
+  order (CON019).
+  After a clean update it runs **BuildTeamSheets** (`excel/Team_Sheets.bas`,
+  import it too; it can also be run by itself with Alt+F8 after typing changes).
+  It takes the place of `Run_All_Macros` / `Schedule_By_Teams` for the Team
+  sheets (those stay in the workbook but aren't run). It rebuilds **Team 1-4**
+  from the three schedule sheets, by column M, with the columns Patient, RM#,
+  Physician, Code, Precautions / Diagnosis, Mobility, Equip, Admit (mm/dd) and
+  D/C Plan, and these sections, each in room order: Group (I = Y), Room treats,
+  PT only, OT only, No PT/OT, Medical holds, and Discharged (patients with a team
+  who left the census in the last 24 hours, logged by the update on a very
+  hidden sheet `WWP DC Log`). A new eval (no eval date in P) is a light blue row
+  marked NEW. Code status comes from the patient's open Code Status order
+  (FULL, DNR, DNI, DNR/DNI); no order shows as a red NO CODE, never as Full, and
+  `?` means the orders couldn't be loaded. Precautions keep only the items that
+  matter for therapy (seizures, wounds, HD with its days, CVA, PEG/NPO, trach,
+  vent, contractures, falls, fractures and weight bearing, amputations,
+  isolation, devices, behavior...) cut at the last comma that fits the column;
+  the full text stays on the schedule sheet. The second line holds
+  `HOLD: <why>` for an absolute hold (Hgb < 7, K < 3.0 or > 5.5, PO2 < 55,
+  PCO2 > 60 with pH < 7.30, positive flu/COVID/RSV, and DVT study, CT or TB test
+  orders from the last 48 hours), which also moves the patient to Medical holds
+  with a salmon row, then the check-with-nursing flags: vitals out of range in
+  the last 24 hours, other critical labs, X-ray/ABG/restraint orders. Mobility
+  is Hoyer or Cardiac chair (from the Chair/Bed-to-Chair Transfer Comments),
+  2-person (sit to stand or chair transfer 01/02) and the longest walk with a
+  performed score (e.g. `Gait 150' Min/Mod A`; 88 leaves gait off), from the
+  newest PT eval or PT Weekly Team Conference. D/C Plan turns column O's codes
+  into words (HS -> Home (spouse), NH, ...). The WellSky values are kept on a
+  very hidden sheet `WWP Team Data` by each update. These all come from the
+  Census tab's per-patient pulls, so let them finish before **Copy for Schedule**.
   Tests: `node --test modules/census/test/*.test.js`
   (made-up data only).
 - `modules/evalfill/`: `tab.js` (Eval Fill tab, reads PDFs with pdf.js from

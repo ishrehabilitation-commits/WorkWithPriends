@@ -104,7 +104,7 @@
   const NUMERIC = [
     { key: 'hemoglobin', label: 'Hgb', test: v => v < 7 ? ['hold', '< 7'] : v < 8 ? ['flag', '< 8'] : null },
     { key: 'sodium', label: 'Na', test: v => v < 125 ? ['hold', '< 125'] : v > 155 ? ['hold', '> 155'] : null },
-    { key: 'potassium', label: 'K', test: v => v <= 3.0 ? ['hold', '≤ 3.0'] : v >= 6.0 ? ['hold', '≥ 6.0'] : null },
+    { key: 'potassium', label: 'K', test: v => v < 3.0 ? ['hold', '< 3.0'] : v > 5.5 ? ['hold', '> 5.5'] : null },
     { key: 'white blood cell count', label: 'WBC',
       test: v => v < 2.5 ? ['hold', '< 2.5'] : v > 30 ? ['hold', '> 30'] : v < 5.0 ? ['check', '< 5.0, check for fever'] : null },
     { key: 'platelet count', label: 'Plt', show: v => v < 1000 ? `${v}K` : String(v),
