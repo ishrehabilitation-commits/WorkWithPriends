@@ -31,6 +31,7 @@ Option Explicit
 '**************************************************************************
 
 Private Const DATA_SHEET As String = "WWP Team Data"
+Private Const DX_SHEET As String = "Dx List"
 Private Const LOG_SHEET As String = "WWP DC Log"
 Private Const MAX_ROW As Long = 200
 Private Const CLEAR_TO As String = "X300"
@@ -47,6 +48,9 @@ Private lastError As String
 Private dcInfo As Object       ' NameKey -> Array(mm/dd, to), from the export's dc= field
 Private charW As Variant
 Private rx As Object
+' The Dx List rules (LoadDxRules), read once per run.
+Private dxLoaded As Boolean, dxCount As Long, dxTerms() As Variant, dxShow() As String
+Private abCount As Long, abFrom() As String, abTo() As String
 
 '=== Run by itself ===========================================================
 Public Sub BuildTeamSheets()
@@ -58,6 +62,7 @@ Public Function BuildTeamSheetsQuiet() As String
     Dim teams As Variant, t As Long, out As String, n As Long, info As Object
     Dim pats As Collection, wasCalc As Long
 
+    dxLoaded = False                 ' re-read the Dx List each run, in case it was edited
     Set info = LoadTeamData()
     Set pats = SchedulePatients()
     teams = Array(shTeam1, shTeam2, shTeam3, shTeam4)
@@ -572,47 +577,315 @@ Private Function PlaceWords(ByVal code As String) As String
 End Function
 
 ' Precautions/diagnosis -> the items that matter, in order, as a "|"-joined list.
-' Falls back to every item (code status and history left out) when none match.
+' The rules are the "Dx List" sheet (made with the defaults below on the first run,
+' then yours to edit): column A = words to look for (comma-separated, whole words, any
+' case), column B = what to show ("*" = the item as written, shortened). Each item of
+' the diagnosis text is checked against every rule from the top; a matched phrase is
+' used up, so put the longer, more specific rules first (Sickle Cell Anemia before Anemia).
+' Columns D:E shorten words in "*" items and in the fallback (Subarachnoid Hemorrhage -> SAH).
+' When nothing matches, every item is shown (code status left out), shortened.
 Private Function SmartItems(ByVal s As String) As String
-    Dim parts() As String, i As Long, it As String, lab As String, keep As String, rest As String
+    Dim parts() As String, i As Long, it As String, keep As String, rest As String
+    Dim labs As Collection, lab As Variant
+    LoadDxRules
     s = Replace(Replace(s, vbCr, ""), vbLf, ",")
+    s = Replace(s, ";", ",")
     parts = Split(s, ",")
     For i = 0 To UBound(parts)
         it = Application.WorksheetFunction.Trim(parts(i))
-        If it <> "" And Not Matches(it, "^(DNR|DNI|FULL CODE|CODE\b|(HX|H/O|HISTORY) OF\b)") Then
-            lab = ItemLabel(it)
-            If lab <> "" Then
-                If InStr("|" & keep & "|", "|" & lab & "|") = 0 Then keep = keep & IIf(keep = "", "", "|") & lab
-            End If
-            rest = rest & IIf(rest = "", "", "|") & it
+        If it <> "" And Not Matches(it, "^(DNR|DNI|FULL CODE|CODE STATUS)\b") Then
+            Set labs = ItemLabels(it)
+            For Each lab In labs
+                If InStr(1, "|" & keep & "|", "|" & lab & "|", vbTextCompare) = 0 Then keep = keep & IIf(keep = "", "", "|") & lab
+            Next lab
+            rest = rest & IIf(rest = "", "", "|") & Shorten(it)
         End If
     Next i
     SmartItems = IIf(keep <> "", keep, rest)
 End Function
 
-' The short label for an item worth keeping, or "" to leave it out.
-Private Function ItemLabel(ByVal it As String) As String
-    If Matches(it, "seizure") Then ItemLabel = "Seizures": Exit Function
-    If Matches(it, "\bHD\b|dialysis") Then
-        ItemLabel = "HD"
-        If Matches(it, "\((MWF|TTS|TTHS|M/W/F|T/TH/S)\)") Then ItemLabel = "HD (" & UCase$(rx.Execute(it)(0).SubMatches(0)) & ")"
-        Exit Function
-    End If
-    If Matches(it, "wound ?vac") Then ItemLabel = "Wound vac": Exit Function
-    If Matches(it, "wound|ulcer|decub|pressure inj") Then ItemLabel = "Wounds": Exit Function
-    If Matches(it, "\bPEG\b|g-?tube|\bNPO\b") Then ItemLabel = IIf(Matches(it, "\bNPO\b"), "NPO", "PEG"): Exit Function
-    If Matches(it, "trach") Then ItemLabel = "Trach": Exit Function
-    If Matches(it, "\bvent\b|ventilator") Then ItemLabel = "Vent": Exit Function
-    If Matches(it, "contracture") Then ItemLabel = "Contractures": Exit Function
-    If Matches(it, "restraint") Then ItemLabel = "Restraints": Exit Function
-    If Matches(it, "\bfalls?\b") Then ItemLabel = "Falls": Exit Function
-    ' Kept as written:
-    If Matches(it, "\bCVA\b|stroke|\bSAH\b|subarachnoid|\bTBI\b|\bICH\b|hemipar|hemipleg|aphasia|craniot") _
-       Or Matches(it, "\bFX\b|fracture|ORIF|\bNWB\b|\bTDWB\b|\bPWB\b|\bWBAT\b|\bBKA\b|\bAKA\b|amput") _
-       Or Matches(it, "sternal|spinal prec|hip prec|helmet|droplet|contact|airborne|isolation") _
-       Or Matches(it, "AICD|pacemaker|LVAD|chest tube|drain|\bSI\b|suicid|behavior|blind|deaf|paraleg|quadrip|tetrap") Then
-        ItemLabel = it
-    End If
+' Every rule label that matches one item, in rule order.
+Private Function ItemLabels(ByVal it As String) As Collection
+    Dim out As New Collection, i As Long, j As Long, terms As Variant, remain As String, lab As String
+    remain = " " & it & " "
+    For i = 1 To dxCount
+        terms = dxTerms(i)
+        For j = 0 To UBound(terms)
+            If Matches(remain, WordPattern(terms(j))) Then
+                lab = dxShow(i)
+                If lab = "*" Then
+                    out.Add Shorten(it)
+                    Set ItemLabels = out
+                    Exit Function
+                End If
+                If LCase$(terms(j)) = "hd" Or LCase$(terms(j)) = "dialysis" Then
+                    If Matches(it, "\((MWF|TTS|TTHS|M/W/F|T/TH/S)\)") Then lab = lab & " (" & UCase$(rx.Execute(it)(0).SubMatches(0)) & ")"
+                End If
+                out.Add lab
+                ' Use up what matched, so a later, shorter rule doesn't match it again.
+                Matches remain, WordPattern(terms(j))
+                remain = rx.Replace(remain, " ")
+                Exit For
+            End If
+        Next j
+    Next i
+    Set ItemLabels = out
+End Function
+
+' A whole-word, any-case pattern for a term ("Hep C+" -> (^|[^A-Za-z0-9])Hep\ C\+($|[^A-Za-z0-9]) ).
+Private Function WordPattern(ByVal t As String) As String
+    Dim i As Long, ch As String, out As String
+    For i = 1 To Len(t)
+        ch = Mid$(t, i, 1)
+        If InStr("\^$.|?*+()[]{}/-", ch) > 0 Then out = out & "\" & ch Else out = out & IIf(ch = " ", "\s+", ch)
+    Next i
+    WordPattern = "(^|[^A-Za-z0-9])" & out & "($|[^A-Za-z0-9])"
+End Function
+
+' An item as written, with the Dx List's shortenings and in proper case
+' ("SUBARACHNOID HEMORRHAGE w/ craniotomy" -> "SAH w/ Craniotomy").
+Private Function Shorten(ByVal it As String) As String
+    Dim i As Long
+    For i = 1 To abCount
+        If Matches(it, WordPattern(abFrom(i))) Then it = rx.Replace(it, "$1" & abTo(i) & "$2")
+    Next i
+    Shorten = ProperWords(it)
+End Function
+
+' Proper case, but short all-caps words (ORIF, LLE, C5-7), the Dx List's own shortenings and
+' w/, s/p, d/o, of, on... stay as they are. "ORIF/TFN" and "(Tib/Fib)" are done part by part.
+Private Function ProperWords(ByVal s As String) As String
+    Dim w() As String, i As Long, parts() As String, j As Long
+    w = Split(Application.WorksheetFunction.Trim(s), " ")
+    For i = 0 To UBound(w)
+        If Matches(w(i), "^(w/o?|s/p|d/o|h/o|of|on|and|or|to|with|in|at|for|the|a)$") Then
+            w(i) = LCase$(w(i))
+        Else
+            parts = Split(w(i), "/")
+            For j = 0 To UBound(parts)
+                parts(j) = ProperPart(parts(j))
+            Next j
+            w(i) = Join(parts, "/")
+        End If
+    Next i
+    ProperWords = Join(w, " ")
+End Function
+
+' One word, keeping any brackets or punctuation around it.
+Private Function ProperPart(ByVal x As String) As String
+    Dim a As Long, b As Long, core As String, j As Long
+    a = 1: b = Len(x)
+    Do While a <= b
+        If Mid$(x, a, 1) Like "[A-Za-z0-9]" Then Exit Do
+        a = a + 1
+    Loop
+    Do While b >= a
+        If Mid$(x, b, 1) Like "[A-Za-z0-9]" Then Exit Do
+        b = b - 1
+    Loop
+    If a > b Then ProperPart = x: Exit Function
+    core = Mid$(x, a, b - a + 1)
+    For j = 1 To abCount
+        If StrComp(core, abTo(j), vbBinaryCompare) = 0 Then ProperPart = x: Exit Function
+    Next j
+    If core Like "*#*" Or (core = UCase$(core) And Len(core) <= 4) Then ProperPart = x: Exit Function
+    If core = "w" Then ProperPart = x: Exit Function          ' w/Aphasia
+    ProperPart = Left$(x, a - 1) & UCase$(Left$(core, 1)) & LCase$(Mid$(core, 2)) & Mid$(x, b + 1)
+End Function
+
+' Reads the Dx List sheet into dxTerms/dxShow and abFrom/abTo, making the sheet first if needed.
+Private Sub LoadDxRules()
+    Dim ws As Worksheet, r As Long, a As String, b As String, t() As String, i As Long
+    If dxLoaded Then Exit Sub
+    On Error Resume Next
+    Set ws = ThisWorkbook.Worksheets(DX_SHEET)
+    On Error GoTo 0
+    If ws Is Nothing Then Set ws = MakeDxSheet()
+    ReDim dxTerms(1 To 1): ReDim dxShow(1 To 1): ReDim abFrom(1 To 1): ReDim abTo(1 To 1)
+    dxCount = 0: abCount = 0
+    If ws Is Nothing Then dxLoaded = True: Exit Sub
+    For r = 3 To 1000
+        a = Trim$(ws.Cells(r, 1).Value & ""): b = Trim$(ws.Cells(r, 2).Value & "")
+        If a <> "" Then
+            t = Split(a, ",")
+            For i = 0 To UBound(t): t(i) = Trim$(t(i)): Next i
+            t = NonBlank(t)
+            If UBound(t) >= 0 Then
+                dxCount = dxCount + 1
+                ReDim Preserve dxTerms(1 To dxCount): ReDim Preserve dxShow(1 To dxCount)
+                dxTerms(dxCount) = t
+                dxShow(dxCount) = IIf(b = "", t(0), b)
+            End If
+        End If
+        a = Trim$(ws.Cells(r, 4).Value & ""): b = Trim$(ws.Cells(r, 5).Value & "")
+        If a <> "" Then
+            abCount = abCount + 1
+            ReDim Preserve abFrom(1 To abCount): ReDim Preserve abTo(1 To abCount)
+            abFrom(abCount) = a: abTo(abCount) = b
+        End If
+    Next r
+    dxLoaded = True
+End Sub
+
+Private Function NonBlank(t() As String) As Variant
+    Dim out() As String, i As Long, n As Long
+    ReDim out(0 To UBound(t))
+    n = -1
+    For i = 0 To UBound(t)
+        If t(i) <> "" Then n = n + 1: out(n) = t(i)
+    Next i
+    If n < 0 Then NonBlank = Split("", ","): Exit Function
+    ReDim Preserve out(0 To n)
+    NonBlank = out
+End Function
+
+' The Dx List sheet with the starting rules (Jake's list, 2026-12-30). Yours to edit.
+Private Function MakeDxSheet() As Worksheet
+    Dim ws As Worksheet, rules As Variant, ab As Variant, i As Long, p() As String, s As String
+    ' One statement per line: VBA allows only 24 line continuations.
+    s = ""
+    s = s & "Seizures, Seizure, Seizure d/o=Seizures;"
+    s = s & "Septic Shock=Septic Shock;"
+    s = s & "Sepsis, Septic=Sepsis;"
+    s = s & "NG Tube, NGTube, NGT=NGT;"
+    s = s & "PEG, Peg feeding, G-tube, GT, Gastrostomy=PEG;"
+    s = s & "NPO=NPO;"
+    s = s & "Dysphagia=Dysphagia;"
+    s = s & "Hard of Hearing, HOH, Hearing Aid, Hearing Aids=HOH;"
+    s = s & "Deaf=Deaf;"
+    s = s & "Blind=Blind;"
+    s = s & "Nonverbal, Non-verbal=Nonverbal;"
+    s = s & "Desat, Desats, Desaturation=Desats;"
+    s = s & "Contractures, Contracture=Contractures;"
+    s = s & "Droplet=Droplet;"
+    s = s & "Contact=Contact;"
+    s = s & "Airborne=Airborne;"
+    s = s & "Isolation=Isolation;"
+    s = s & "Flu A, Flu B, Flu, Influenza=Flu;"
+    s = s & "COVID, COVID+, COVID-19=COVID;"
+    s = s & "RSV=RSV;"
+    s = s & "Pneumonia, PNA=PNA;"
+    s = s & "MRSA=MRSA;"
+    s = s & "VRE=VRE;"
+    s = s & "C diff, C. diff, CDiff=C diff;"
+    s = s & "Ascites=Ascites;"
+    s = s & "Paraplegia, Paraplegic=Paraplegia;"
+    s = s & "Quadriplegia, Quadraplegia, Tetraplegia, Quadriplegic=Quadriplegia;"
+    s = s & "Sacral Wound, Sacral Wounds, Sacral Ulcer=Sacral Wound;"
+    s = s & "Sacral Osteomyelitis, Sacral Osteo=Sacral Osteo;"
+    s = s & "Osteomyelitis, Osteo=Osteo;"
+    s = s & "Wound Vac, Wound VAC, NPWT=Wound Vac;"
+    s = s & "Wound, Wounds, Ulcer, Decub, Pressure Injury=Wounds;"
+    s = s & "Subarachnoid Hemorrhage, SAH=SAH;"
+    s = s & "Anoxic Brain Injury, Anoxic=Anoxic BI;"
+    s = s & "TBI, Traumatic Brain Injury=TBI;"
+    s = s & "ICH, Intracranial Hemorrhage=ICH;"
+    s = s & "CVA, Stroke=CVA;"
+    s = s & "Aphasia, Aphasic=Aphasia;"
+    s = s & "Hemiparesis, Hemiplegia=*;"
+    s = s & "Vent, Ventilator=Vent;"
+    s = s & "Trach, Tracheostomy=Trach;"
+    s = s & "Resp Failure, Respiratory Failure=Resp Failure;"
+    s = s & "Cardiac Arrest=Cardiac Arrest;"
+    s = s & "Pulmonary Arrest, Respiratory Arrest=Resp Arrest;"
+    s = s & "Hepatitis C, Hep C+, Hep C=Hep C;"
+    s = s & "AIDS=AIDS;"
+    s = s & "HIV, HIV+=HIV;"
+    s = s & "Schizophrenia=Schizophrenia;"
+    s = s & "Dementia=Dementia;"
+    s = s & "Prader-Willi Syndrome, Prader-Willi, Prader Willi=Prader-Willi;"
+    s = s & "Suicidal Ideations, Suicidal Ideation, SI=SI;"
+    s = s & "Suicide Attempt, SA=SA;"
+    s = s & "Homicidal Ideations, Homicidal Ideation, HI=HI;"
+    s = s & "Behavior, Behavioral=Behavior;"
+    s = s & "Liver Transplant=Liver Tx;"
+    s = s & "Immunosuppression, Immunosuppressed=Immunosupp;"
+    s = s & "Necrotizing Fasciitis, Necrotizing Fascitis, Nec Fasc=Nec Fasc;"
+    s = s & "Suprapubic Catheter, SP Cath, SPC=SP Cath;"
+    s = s & "Foley=Foley;"
+    s = s & "Catheter, Cath=Cath;"
+    s = s & "SBO, Small Bowel Obstruction=SBO;"
+    s = s & "Rectal Bag, Rectal Tube, FMS=Rectal Bag;"
+    s = s & "Colostomy=Colostomy;"
+    s = s & "Ileostomy=Ileostomy;"
+    s = s & "Ostomy=Ostomy;"
+    s = s & "Pacemaker, PPM=Pacemaker;"
+    s = s & "AICD, ICD=AICD;"
+    s = s & "LVAD=LVAD;"
+    s = s & "Chest Tube=Chest Tube;"
+    s = s & "Drain, JP Drain=Drain;"
+    s = s & "HD, Dialysis=HD;"
+    s = s & "Whipple=Whipple;"
+    s = s & "Fx, Fracture, ORIF, TFN, ACDF, Laminectomy, Fusion=*;"
+    s = s & "Cervical Stenosis, Spinal Stenosis=*;"
+    s = s & "NWB, TDWB, TTWB, PWB, WBAT=*;"
+    s = s & "BKA, AKA, Amputation, Amputee=*;"
+    s = s & "Sternal Precautions, Spinal Precautions, Hip Precautions, Helmet=*;"
+    s = s & "TLSO, LSO, CTO=*;"
+    s = s & "Restraints, Restraint=Restraints;"
+    s = s & "Falls, Fall=Falls;"
+    s = s & "Multifactorial Gait d/o, Gait d/o, Gait Disorder=Gait d/o;"
+    s = s & "Bedbound, Bed Bound, Bedridden=Bedbound;"
+    s = s & "GI Bleed, GIB=GIB;"
+    s = s & "CHF, Heart Failure=CHF;"
+    s = s & "Sickle Cell Anemia, Sickle Cell Crisis, Sickle Cell, SCC=SCC;"
+    s = s & "Anemia=Anemia;"
+    s = s & "Neutropenia, Neurtopenia=Neutropenia;"
+    s = s & "PE, Pulmonary Embolism, Pulmonary Embolus=PE;"
+    s = s & "DVT=DVT;"
+    s = s & "Blood Clot, Thrombus=Thrombus;"
+    s = s & "Ureteral Stone Obstruction, Ureteral Stone, Kidney Stone=Ureteral Stone;"
+    s = s & "Endocarditis=Endocarditis;"
+    s = s & "CA, Cancer=*;"
+    s = s & "Lymphadenopathy=Lymphadenopathy;"
+    s = s & "Lymphedema, Lymphadema=Lymphedema;"
+    s = s & "Lipedema, Lipidema=Lipedema;"
+    s = s & "Afib, A-fib, A fib, Atrial Fibrillation=A-fib;"
+    rules = Split(Left$(s, Len(s) - 1), ";")
+    s = ""
+    s = s & "Subarachnoid Hemorrhage=SAH;"
+    s = s & "Fracture=Fx;"
+    s = s & "Cervical=Cerv;"
+    s = s & "Respiratory=Resp;"
+    s = s & "Pneumonia=PNA;"
+    s = s & "Cancer=CA;"
+    s = s & "Osteomyelitis=Osteo;"
+    s = s & "History of=Hx;"
+    s = s & "Status Post=s/p;"
+    s = s & "S/P=s/p;"
+    s = s & "with=w/;"
+    s = s & "Bilateral=B;"
+    s = s & "Left=L;"
+    s = s & "Right=R;"
+    s = s & "Lower Extremity=LE;"
+    s = s & "Upper Extremity=UE;"
+    s = s & "Hemorrhage=Hem;"
+    s = s & "Disorder=d/o;"
+    s = s & "Compression=Comp;"
+    s = s & "Precautions=Prec;"
+    s = s & "Weight Bearing=WB;"
+    ab = Split(Left$(s, Len(s) - 1), ";")
+    On Error Resume Next
+    Set ws = ThisWorkbook.Worksheets.Add(After:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count))
+    If ws Is Nothing Then Exit Function
+    ws.Name = DX_SHEET
+    On Error GoTo 0
+    ws.Range("A1").Value = "Team sheet Precautions / Diagnosis: what to keep. Checked from the top; put longer, more specific words first. Show as * = the item as written, shortened."
+    ws.Range("A2:E2").Value = Array("Look for (comma-separated, whole words, any case)", "Show as", "", "Shorten (word or phrase)", "To")
+    ws.Range("A2:E2").Font.Bold = True
+    For i = 0 To UBound(rules)
+        p = Split(rules(i), "=")
+        ws.Cells(i + 3, 1).Value = "'" & p(0)
+        ws.Cells(i + 3, 2).Value = "'" & p(1)
+    Next i
+    For i = 0 To UBound(ab)
+        p = Split(ab(i), "=")
+        ws.Cells(i + 3, 4).Value = "'" & p(0)
+        ws.Cells(i + 3, 5).Value = "'" & p(1)
+    Next i
+    ws.Columns(1).ColumnWidth = 70: ws.Columns(2).ColumnWidth = 18: ws.Columns(3).ColumnWidth = 3
+    ws.Columns(4).ColumnWidth = 26: ws.Columns(5).ColumnWidth = 10
+    Set MakeDxSheet = ws
 End Function
 
 ' "|"-joined items -> "a, b, c" cut at the last item that fits maxPx.
