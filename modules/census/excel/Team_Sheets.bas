@@ -108,7 +108,9 @@ Public Sub TS_LogDischarge(ByVal nm As String, ByVal room As String, ByVal team 
         r = r + 1
     Loop
     d = Array(Format$(Date, "mm/dd"), "")
-    If Not dcInfo Is Nothing Then If dcInfo.Exists(k) Then d = dcInfo(k)
+    If Not dcInfo Is Nothing Then
+        If dcInfo.Exists(k) Then d = dcInfo(k)
+    End If
     ws.Cells(r, 1).Value = Now
     ws.Cells(r, 2).Value = "'" & room
     ws.Cells(r, 3).Value = nm
@@ -139,7 +141,7 @@ End Sub
 
 '=== One Team sheet ==========================================================
 
-Private Function BuildOne(ws As Worksheet, ByVal team As Long, pats As Collection, info As Object) As Long
+Private Function BuildOne(ByVal ws As Worksheet, ByVal team As Long, pats As Collection, info As Object) As Long
     Dim wasProtected As Boolean, alerts As Boolean, list() As Object, n As Long, i As Long, j As Long
     Dim p As Object, tmp As Object, r As Long, sec As Long, cnt As Long, dxPx As Double
     Dim titleF As String, dateF As String
@@ -677,19 +679,21 @@ End Sub
 
 ' A very hidden helper sheet, made when missing (create = False: Nothing when missing).
 Private Function HiddenSheet(ByVal nm As String, Optional ByVal create As Boolean = True) As Worksheet
+    Dim sh As Worksheet
     On Error Resume Next
-    Set HiddenSheet = ThisWorkbook.Worksheets(nm)
+    Set sh = ThisWorkbook.Worksheets(nm)
     On Error GoTo 0
-    If HiddenSheet Is Nothing And create Then
+    If sh Is Nothing And create Then
         On Error Resume Next
-        Set HiddenSheet = ThisWorkbook.Worksheets.Add(After:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count))
-        If Not HiddenSheet Is Nothing Then
-            HiddenSheet.Name = nm
-            If nm = LOG_SHEET Then HiddenSheet.Range("A1:F1").Value = Array("logged", "room", "name", "team", "dc date", "to")
-            HiddenSheet.Visible = xlSheetVeryHidden
+        Set sh = ThisWorkbook.Worksheets.Add(After:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count))
+        If Not sh Is Nothing Then
+            sh.Name = nm
+            If nm = LOG_SHEET Then sh.Range("A1:F1").Value = Array("logged", "room", "name", "team", "dc date", "to")
+            sh.Visible = xlSheetVeryHidden
         End If
         On Error GoTo 0
     End If
+    Set HiddenSheet = sh
 End Function
 
 Private Function Fld(rec As Object, ByVal nm As String) As String
