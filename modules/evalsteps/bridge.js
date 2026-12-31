@@ -8,24 +8,25 @@
  *     isn't (Jake, 12/28), once per eval tab (a new eval waits for the guided eval's caseload answer), so its Weekly Team Conference section and
  *     the Plan of Care - STG & LTG box show;
  *   - on Insert plan of care: the box's Plan of Care button > WellSky's Plan of Care
- *     window > tick Outcomes/Goals on the discipline's problem > Insert.
- * Events are "wwp:es7:*" (bump the number whenever this file changes: a page open
+ *     window > tick Outcomes/Goals and Interventions/Education on the discipline's problem
+ *     (Jake, 12/31; not Problem) > Insert.
+ * Events are "wwp:es8:*" (bump the number whenever this file changes: a page open
  * before an update keeps the old bridge).
- *   wwp:es7:state {open, kind ('eval' | 'daily'), disc, panelId, key, formCode, mode, name, noteDate, lv6, account, mrn, chartName, liveTeam}
+ *   wwp:es8:state {open, kind ('eval' | 'daily'), disc, panelId, key, formCode, mode, name, noteDate, lv6, account, mrn, chartName, liveTeam}
  *     sent whenever what's on screen changes. liveTeam: the "Team Conference Note"
  *     radio in that eval is checked (true / false), or null when it isn't on screen.
  *     autoTeam: true when this bridge just ticked it.
- *   wwp:es7:ping -> wwp:es7:pong, then the current state again.
- *   wwp:es7:insertPoc {disc, title} -> wwp:es7:status {msg, err} …, wwp:es7:insertedPoc {ok, error}
- *   wwp:es7:goStep {step, disc, sources} -> wwp:es7:status …, wwp:es7:wentStep {ok, error, message}
+ *   wwp:es8:ping -> wwp:es8:pong, then the current state again.
+ *   wwp:es8:insertPoc {disc, title} -> wwp:es8:status {msg, err} …, wwp:es8:insertedPoc {ok, error}
+ *   wwp:es8:goStep {step, disc, sources} -> wwp:es8:status …, wwp:es8:wentStep {ok, error, message}
  *     a click on a step in the window (Jake, 12/30): teamConf ticks Team Conference Note;
  *     weekly opens the Weekly Team Conference section and runs the Team Conf walkthrough
  *     with the saved eval's answers; freq scrolls to the Requirements box (Full Form View if it
  *     isn't shown). Plan of care and Insert are the dashboard's and insertPoc's.
- *   wwp:es7:guide {id, action, …} -> wwp:es7:guided {id, ok, error, …}: the guided eval's page steps
+ *   wwp:es8:guide {id, action, …} -> wwp:es8:guided {id, ok, error, …}: the guided eval's page steps
  *     (Jake, 12/31): requirements, basics, focus, readEval, activateEval, tickTeam, weekly, insertPoc,
  *     findCharge (waits for the charges window after Save), enterCharge (after the therapist's one click).
- *   wwp:es7:dailyTeamConf {key, panelId, tc: {disc, sources, message}}: a PT/OT daily note opened in
+ *   wwp:es8:dailyTeamConf {key, panelId, tc: {disc, sources, message}}: a PT/OT daily note opened in
  *     WellSky (Add, Copy or Update; Jake, 12/28) while this week's Weekly Team Conference is due.
  *     Once Missed Entire Session = No shows the Note Type boxes, a bar offers to tick Team
  *     Conference, then the Team Conf walkthrough (modules/teamconf/bridge.js) steps through it.
@@ -33,8 +34,8 @@
  * keeps throwaway and hidden note tabs, so only a shown form panel counts.
  */
 (() => {
-  if (window.__wwpEvalStepsBridge7) return;
-  window.__wwpEvalStepsBridge7 = true;
+  if (window.__wwpEvalStepsBridge8) return;
+  window.__wwpEvalStepsBridge8 = true;
   const send = (type, detail) => document.dispatchEvent(new CustomEvent(type, { detail: JSON.stringify(detail) }));
 
   const TAB_ID = /^HCSclinicalformtab-\d+$/;
@@ -158,7 +159,7 @@
   }
 
   /* ---------- Insert plan of care ---------- */
-  const V = 'wwp:es7:';
+  const V = 'wwp:es8:';
   const read = e => { try { return JSON.parse(e.detail); } catch (err) { return {}; } };
   const status = (msg, err) => send(V + 'status', { msg, err: !!err });
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -234,20 +235,49 @@
     const title = norm(p.title);
     const rec = st.getRange().find(x => Object.values(x.data || {}).some(v => typeof v === 'string' && norm(v).includes(title)));
     if (!rec) throw new Error(`"${p.title}" isn't on this patient's open plan of care. Create it first (Plan of Care tab), then try again.`);
-    const col = grid.headerCt.getGridColumns().find(c => /outcomes|goals/i.test(clean(c.text)));
-    if (!col) throw new Error('The Plan of Care window has no Outcomes/Goals column.');
-    status('Ticking Outcomes/Goals…');
+    // Jake's HTML (12/31): each part is a tick column with no header (HCScheckcolumn) followed by its
+    // text column ("Problem", "Outcomes/Goals", "Interventions/Education"). Jake ticks Outcomes/Goals and
+    // Interventions/Education on the therapy problem and leaves Problem unticked.
+    const cols = grid.headerCt.getGridColumns();
+    const isCheck = c => !!c && (c.isCheckColumn || /checkcolumn/i.test(c.xtype || ''));
+    const tickOf = re => {
+      const i = cols.findIndex(c => re.test(clean(c.text)));
+      if (i < 0) return null;
+      if (isCheck(cols[i])) return cols[i];
+      return isCheck(cols[i - 1]) ? cols[i - 1] : null;
+    };
+    const parts = [['Outcomes/Goals', tickOf(/outcomes|goals/i)], ['Interventions/Education', tickOf(/interventions|education/i)]];
+    const missing = parts.filter(([, c]) => !c).map(([n]) => n);
+    if (missing.length) throw new Error(`The Plan of Care window has no ${missing.join(' or ')} tick box. Tick them yourself, then press Insert.`);
     const view = grid.getView();
-    const isTicked = () => (col.dataIndex && rec.get(col.dataIndex) === true) ||
-      !!(view.getCell && view.getCell(rec, col) && view.getCell(rec, col).dom.querySelector('.x-grid-checkcolumn-checked, [aria-checked=true], input:checked'));
-    if (!isTicked()) {
-      const cell = view.getCell && view.getCell(rec, col);
-      const box2 = cell && cell.dom.querySelector('.x-grid-checkcolumn, [role=checkbox], input[type=checkbox], .x-grid-cell-inner');
-      if (box2) fire(box2);
-      await sleep(400);
-      if (!isTicked() && col.dataIndex) rec.set(col.dataIndex, true);
+    // The therapy problem sits below the nursing ones: bring its row on screen first.
+    try { view.focusRow(rec); } catch (e) { /* drawn already */ }
+    const node = view.getNode && view.getNode(rec);
+    if (node && node.scrollIntoView) node.scrollIntoView({ block: 'center' });
+    await sleep(300);
+    const cellOf = col => view.getCell && view.getCell(rec, col);
+    const isTicked = col => (col.dataIndex && rec.get(col.dataIndex) === true) ||
+      !!(cellOf(col) && cellOf(col).dom.querySelector('.x-grid-checkcolumn-checked, [aria-checked=true], input:checked'));
+    const click = (el, types) => { for (const t of types) el.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, view: window })); };
+    for (const [name, col] of parts) {
+      if (isTicked(col)) continue;
+      status(`Ticking ${name}…`);
+      const box2 = cellOf(col) && cellOf(col).dom.querySelector('.x-grid-checkcolumn, [role=checkbox], input[type=checkbox]');
+      // One event at a time, so a column that toggles on mousedown and on click isn't flipped back.
+      for (const types of [['click'], ['mousedown', 'mouseup']]) {
+        if (isTicked(col) || !box2) break;
+        click(box2, types);
+        await sleep(350);
+      }
+      if (!isTicked(col)) {
+        try {
+          if (col.setRecordCheck) col.setRecordCheck(rec, st.indexOf(rec), true, cellOf(col));
+          else if (col.dataIndex) { rec.set(col.dataIndex, true); col.fireEvent('checkchange', col, st.indexOf(rec), true, rec); }
+        } catch (e) { /* checked below */ }
+        await sleep(200);
+      }
+      if (!isTicked(col)) throw new Error(`Couldn't tick ${name} for "${p.title}". Tick Outcomes/Goals and Interventions/Education, then press Insert.`);
     }
-    if (!isTicked()) throw new Error(`Couldn't tick Outcomes/Goals for "${p.title}". Tick it, then press Insert.`);
     const insert = win.query('button').find(b => shownCmp(b) && /^insert$/i.test(clean(b.text)));
     if (!insert) throw new Error('The Plan of Care window has no Insert button. Press Insert yourself.');
     status('Inserting…');
@@ -337,7 +367,7 @@
   const esc = x => String(x == null ? '' : x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
   /* ---------- the guided eval (Jake, 12/31) ---------- */
-  // Each call: wwp:es7:guide {id, action, …} -> wwp:es7:guided {id, ok, error, …}. The window
+  // Each call: wwp:es8:guide {id, action, …} -> wwp:es8:guided {id, ok, error, …}. The window
   // (tab.js) runs the order; these are the page steps. Nothing here presses Save on the eval.
   const UIx = () => window.__wwpTeamConfUI, TCx = () => window.WWPTeamConf;
   const needUI = () => { if (!UIx() || !UIx().questionsOf || !TCx()) throw new Error('The Team Conf helper isn\'t loaded on this page. Refresh WellSky (F5), then try again.'); };

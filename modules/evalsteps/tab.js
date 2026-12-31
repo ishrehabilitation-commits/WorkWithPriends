@@ -36,7 +36,7 @@
   const CL = window.WWPCaseload;
   const P = window.WWPPoc;
   const { getSession, getUserId, json, loadCensus } = window.WWPWellSky;
-  const EVENTS = 'wwp:es7';
+  const EVENTS = 'wwp:es8';
 
   // Team Conf's rules sometimes aren't in this world after a refresh (teamconf/tab.js).
   async function rules() {
@@ -204,7 +204,7 @@
         <div class="guide" hidden></div>
         <div class="list"></div>
         <p class="msg" role="status"></p>
-        <div class="row"><button type="button" class="primary" data-a="insertPoc" hidden title="Opens the Plan of Care - STG &amp; LTG box's Plan of Care window, ticks Outcomes/Goals on this discipline's problem and presses Insert. You check it and Save.">Insert plan of care</button><button type="button" data-a="recheck">Recheck</button><button type="button" data-a="fill">Eval Fill</button><button type="button" data-a="guide" title="The eval step by step: chart review, Requirements, the values, Team Conference, plan of care, Save and the charge">Guided eval</button></div>
+        <div class="row"><button type="button" class="primary" data-a="insertPoc" hidden title="Opens the Plan of Care - STG &amp; LTG box's Plan of Care window, ticks Outcomes/Goals and Interventions/Education on this discipline's problem and presses Insert. You check it and Save.">Insert plan of care</button><button type="button" data-a="recheck">Recheck</button><button type="button" data-a="fill">Eval Fill</button><button type="button" data-a="guide" title="The eval step by step: chart review, Requirements, the values, Team Conference, plan of care, Save and the charge">Guided eval</button></div>
       </div>
     </div>`;
   document.documentElement.appendChild(host);
