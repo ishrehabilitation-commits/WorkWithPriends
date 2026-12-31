@@ -9,18 +9,18 @@
  *      answers (rules in teamconf-data.js) and steps through each question that
  *      is blank or doesn't match, with a button to use the eval's answer.
  * Nothing is saved: you review and press Save. Only notes you wrote are opened.
- * Events are "wwp:tc7:*" (bump the number whenever this file changes, as the
+ * Events are "wwp:tc8:*" (bump the number whenever this file changes, as the
  * Caseload bridge does: a page open before an update keeps the old bridge).
- *   wwp:tc7:open {lv6, account, mrn, noteSeq, noteDate, noteTime, form, disc, teamCode, sources}
+ *   wwp:tc8:open {lv6, account, mrn, noteSeq, noteDate, noteTime, form, disc, teamCode, sources}
  *     sources: the eval's saved answers (its checked categories and Team Conference; teamconf-data.js questions),
  *     read by the dashboard, since only one category shows on the page at a time.
- *     -> wwp:tc7:status {msg, err} …, wwp:tc7:opened {ok, error, message, issues}
+ *     -> wwp:tc8:status {msg, err} …, wwp:tc8:opened {ok, error, message, issues}
  * The form-finding helpers are the Caseload bridge's (modules/caseload/bridge.js),
  * which found that WellSky's note fields are best found from the page.
  */
 (() => {
-  if (window.__wwpTeamConfBridge7) return;
-  window.__wwpTeamConfBridge7 = true;
+  if (window.__wwpTeamConfBridge8) return;
+  window.__wwpTeamConfBridge8 = true;
   const TC = () => window.WWPTeamConf;
   const send = (type, detail) => document.dispatchEvent(new CustomEvent(type, { detail: JSON.stringify(detail) }));
   const read = e => { try { return JSON.parse(e.detail); } catch (err) { return {}; } };
@@ -34,7 +34,7 @@
     return null;
   }
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const status = (msg, err) => send('wwp:tc7:status', { msg, err: !!err });
+  const status = (msg, err) => send('wwp:tc8:status', { msg, err: !!err });
 
   // ---------- 1. Chart > Notes ----------
   const load = (model, params) => new Promise((resolve, reject) => HCS.load(model, {
@@ -524,11 +524,13 @@
   }
 
   // For the Caseload bridge: the same walkthrough on a daily note's Weekly Team Conference.
-  window.__wwpTeamConfUI = { walkthrough, openTargetCat, hasTargetCat };
+  // questionsOf and clickCat for Eval Steps (modules/evalsteps/bridge.js), which reads the eval's
+  // own category off the page before the Team Conference walkthrough (Jake, 12/31).
+  window.__wwpTeamConfUI = { walkthrough, openTargetCat, hasTargetCat, questionsOf, clickCat, catRe };
 
-  document.addEventListener('wwp:tc7:ping', () => send('wwp:tc7:pong', { ok: true }));
+  document.addEventListener('wwp:tc8:ping', () => send('wwp:tc8:pong', { ok: true }));
 
-  document.addEventListener('wwp:tc7:open', async e => {
+  document.addEventListener('wwp:tc8:open', async e => {
     const p = read(e);
     try {
       if (!(window.Ext && window.HCS && HCS.viewport && HCS.view && HCS.view.Utils && TC())) throw new Error('WellSky is still loading. Wait for the main screen and try again.');
@@ -589,10 +591,10 @@
 
       const r = walkthrough(ft, p.disc, intro, p.sources, p);
       status('');
-      send('wwp:tc7:opened', { ok: true, issues: r.issues.length, selected: !!radio,
+      send('wwp:tc8:opened', { ok: true, issues: r.issues.length, selected: !!radio,
         message: `${r.issues.length ? `${r.issues.length} section${r.issues.length > 1 ? 's' : ''} to check` : 'Everything matches'}. Review, then Save the eval yourself.` });
     } catch (err) {
-      send('wwp:tc7:opened', { ok: false, error: err.message });
+      send('wwp:tc8:opened', { ok: false, error: err.message });
     }
   });
 })();

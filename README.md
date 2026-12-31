@@ -257,10 +257,13 @@ picker in the header applies to every tab.
   due: once Missed Entire Session = No, a bar offers **Add Team Conference**,
   ticks it and walks through the section with the last values. It works with the
   dashboard closed. In the window, each step not done yet is a link that starts it:
-  Team Conference ticks the radio, the weekly values open the section and run the
-  Team Conf walkthrough, the plan of care opens the Plan of Care tab, the plan of
+  Team Conference and the weekly values tick the radio, open the eval's own
+  section (PT: PT Current Functional Mobility - Admission Performance/Discharge
+  Goals; OT: Activities of Daily Living), walk through its blank dropdowns first,
+  then open the Weekly Team Conference and match it to what's on screen (not the
+  saved note), the plan of care opens the Plan of Care tab, the plan of
   care in the eval runs Insert plan of care, the charge says what to enter, and
-  the frequency scrolls to the Requirements box. Page events are `wwp:es5:*`.
+  the frequency scrolls to the Requirements box. Page events are `wwp:es6:*`.
 
 **Settings** (the gear in the header) are saved per WellSky user name in this
 browser: which tabs to show and your default facility (Shreveport unless you

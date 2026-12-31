@@ -34,7 +34,7 @@
   const CL = window.WWPCaseload;
   const P = window.WWPPoc;
   const { getSession, getUserId, json, loadCensus } = window.WWPWellSky;
-  const EVENTS = 'wwp:es5';
+  const EVENTS = 'wwp:es6';
 
   // Team Conf's rules sometimes aren't in this world after a refresh (teamconf/tab.js).
   async function rules() {
@@ -94,7 +94,7 @@
   const stepsHtml = steps => `<ol class="es-steps">${steps.map(s =>
     `<li class="es-${s.state}"><b>${ICON[s.state]}</b> <span>${esc(s.label)}</span>${s.note ? `<small>${esc(s.note)}</small>` : ''}</li>`).join('')}</ol>`;
   // In the window each step not done is a link that starts it (Jake, 12/30).
-  const GO = { teamConf: 'Select it now', weekly: 'Open the section and walk through it', poc: 'Open the Plan of Care tab',
+  const GO = { teamConf: 'Select it, complete the eval\'s own section, then fill the Weekly Team Conference', weekly: 'Complete the eval\'s own section, then fill the Weekly Team Conference', poc: 'Open the Plan of Care tab',
     pocInEval: 'Insert the plan of care', charge: 'How to enter it', freq: 'Go to the Requirements box' };
   const stepsLinks = steps => `<ol class="es-steps">${steps.map(s => {
     const go = s.state !== 'done' && GO[s.id];
@@ -290,6 +290,8 @@
     if (id === 'poc') { await WWP.ui.openTab('poc'); setMsg('Plan of Care tab opened: Check plans of care, then Fill in WellSky for this patient.'); return; }
     if (id === 'charge') { setMsg(`Enter the ${disc} EVAL LOW, MOD or HIGH charge for the eval date in Clinical Charging, then Recheck.`); return; }
     await ensureBridge();
+    // The Team Conf page helper too (its newer version has what these steps use; guarded against loading twice).
+    if (id === 'teamConf' || id === 'weekly') await chrome.runtime.sendMessage({ type: 'wwp:injectTeamConf' }).catch(() => null);
     setMsg('Working…');
     document.dispatchEvent(new CustomEvent(`${EVENTS}:goStep`, { detail: JSON.stringify({ step: id, disc, sources: (open.last && open.last.sources) || [] }) }));
   }
