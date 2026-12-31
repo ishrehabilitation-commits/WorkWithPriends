@@ -181,7 +181,8 @@
 
     const $ = s => view.querySelector(s);
     const statusEl = $('.status');
-    const setStatus = (msg, err) => { statusEl.textContent = msg || ''; statusEl.classList.toggle('error', !!err); };
+    const auto = { progress: null, done: null };   // the guided eval (modules/evalsteps/tab.js), while it runs
+    const setStatus = (msg, err) => { statusEl.textContent = msg || ''; statusEl.classList.toggle('error', !!err); if (auto.progress && msg) auto.progress(msg, err); };
     const save = () => ctx.prefs.set('evalfill', { ...prefs });
 
     function stepTo(n) {
@@ -386,6 +387,7 @@
         else if (d.mode === 'quick') msg = `Quick fill: ${d.applied} filled${d.kept ? `, ${d.kept} already filled (left alone)` : ''}${d.mismatch ? `, ${d.mismatch} didn't take` : ''}. Review, then Save in WellSky.`;
         else msg = `Guided ${d.reason === 'end' ? 'done' : 'stopped'}: ${d.accepted} accepted, ${d.skipped} skipped of ${d.total}. Review, then Save in WellSky.`;
         $('.ef-result').innerHTML = `<p class="${d.error ? 'ef-warn' : 'ef-ok'}">${esc(msg)}</p>`;
+        if (auto.done) { const f = auto.done; auto.done = null; f({ ok: !d.error, message: msg, applied: d.applied || 0 }); }
         setStatus(d.error ? msg : '', !!d.error);
         ctx.toast(msg, !!d.error);
         renderOptions();
@@ -412,6 +414,38 @@
       const values = { items: state.extract.items.filter(it => EF.included(it, prefs.include)) };
       document.dispatchEvent(new CustomEvent('wwp:ef:start', { detail: JSON.stringify({ values, form: open, mode: prefs.mode, include: prefs.include, concerns: prefs.concerns }) }));
     }
+
+    // ---------- the guided eval's chart review (Jake, 12/31) ----------
+    // Reads the chart's Admit Packet, checks it's the open chart's patient, then Quick fill with
+    // Confident only, on whichever eval (PT or OT) is open. The user's own Mode/Values stay saved.
+    // opts: { progress(msg, err), sameAnyway } -> { ok, message } | { ok: false, error, nameMismatch, packetName, chartName }
+    window.WWPEvalFillAuto = async function (opts = {}) {
+      if (state.running) return { ok: false, error: 'Eval Fill is already filling.' };
+      auto.progress = opts.progress || null;
+      try {
+        if (!opts.sameAnyway || !state.extract) {
+          if (state.readBusy) return { ok: false, error: 'Eval Fill is already reading. Wait for it, then try again.' };
+          state.extract = null; state.chart = null;
+          await readFromChart();
+          if (!state.extract || !state.extract.items.length) return { ok: false, error: statusEl.textContent || 'No values found in the admit packet.' };
+        }
+        if (opts.sameAnyway) state.nameOk = true;
+        if (!state.nameOk) {
+          return { ok: false, nameMismatch: true, packetName: state.extract.patient?.name || '', chartName: state.chart?.name || '',
+            error: `The packet is for ${state.extract.patient?.name || 'someone else'}, but the open chart is ${state.chart?.name || 'another patient'}.` };
+        }
+        const keep = { mode: prefs.mode, include: prefs.include };
+        prefs.mode = 'quick'; prefs.include = 'documented';
+        const finished = new Promise(resolve => { auto.done = resolve; });
+        await start();
+        Object.assign(prefs, keep);
+        renderOptions();
+        if (!state.running) { auto.done = null; return { ok: false, error: statusEl.textContent || 'The fill didn\'t start. Open the eval and try again.' }; }
+        return await Promise.race([finished, new Promise(r => setTimeout(() => r({ ok: false, error: 'The fill took too long. Check the eval.' }), 120000))]);
+      } finally {
+        auto.progress = null;
+      }
+    };
 
     // ---------- events ----------
     // Eval Steps' window (modules/evalsteps/tab.js) asks for a read when a new eval is opened.
