@@ -33,6 +33,7 @@ Option Explicit
 Private Const TAG As String = "#WELLSKY-SCHEDULE"
 Private Const MAX_ROW As Long = 200
 Private Const LAST_SCHED_COL As Long = 16         ' P, last patient column on the schedule sheets
+Private Const NEW_ADMIT_TEXT As String = "*****  New Admit  *****"
 
 Public Sub UpdateFromWellSky()
     Dim txt As String, lines() As String, hdr() As String, f() As String
@@ -507,7 +508,6 @@ Fail:
 End Function
 
 '--- Precautions/Diagnosis backup and team balancing ---
-Private Const NEW_ADMIT_TEXT As String = "*****  New Admit  *****"
 
 ' D gets the eval's Past Medical History comments, or the New Admit banner while the
 ' patient has no PT/OT eval, but only when D is empty or still says New Admit / New Eval.
