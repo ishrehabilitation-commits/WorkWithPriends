@@ -9,20 +9,20 @@
  *     the Plan of Care - STG & LTG box show;
  *   - on Insert plan of care: the box's Plan of Care button > WellSky's Plan of Care
  *     window > tick Outcomes/Goals on the discipline's problem > Insert.
- * Events are "wwp:es5:*" (bump the number whenever this file changes: a page open
+ * Events are "wwp:es6:*" (bump the number whenever this file changes: a page open
  * before an update keeps the old bridge).
- *   wwp:es5:state {open, kind ('eval' | 'daily'), disc, panelId, key, formCode, mode, name, noteDate, lv6, account, mrn, chartName, liveTeam}
+ *   wwp:es6:state {open, kind ('eval' | 'daily'), disc, panelId, key, formCode, mode, name, noteDate, lv6, account, mrn, chartName, liveTeam}
  *     sent whenever what's on screen changes. liveTeam: the "Team Conference Note"
  *     radio in that eval is checked (true / false), or null when it isn't on screen.
  *     autoTeam: true when this bridge just ticked it.
- *   wwp:es5:ping -> wwp:es5:pong, then the current state again.
- *   wwp:es5:insertPoc {disc, title} -> wwp:es5:status {msg, err} …, wwp:es5:insertedPoc {ok, error}
- *   wwp:es5:goStep {step, disc, sources} -> wwp:es5:status …, wwp:es5:wentStep {ok, error, message}
+ *   wwp:es6:ping -> wwp:es6:pong, then the current state again.
+ *   wwp:es6:insertPoc {disc, title} -> wwp:es6:status {msg, err} …, wwp:es6:insertedPoc {ok, error}
+ *   wwp:es6:goStep {step, disc, sources} -> wwp:es6:status …, wwp:es6:wentStep {ok, error, message}
  *     a click on a step in the window (Jake, 12/30): teamConf ticks Team Conference Note;
  *     weekly opens the Weekly Team Conference section and runs the Team Conf walkthrough
  *     with the saved eval's answers; freq scrolls to the Requirements box (Full Form View if it
  *     isn't shown). Plan of care and Insert are the dashboard's and insertPoc's.
- *   wwp:es5:dailyTeamConf {key, panelId, tc: {disc, sources, message}}: a PT/OT daily note opened in
+ *   wwp:es6:dailyTeamConf {key, panelId, tc: {disc, sources, message}}: a PT/OT daily note opened in
  *     WellSky (Add, Copy or Update; Jake, 12/28) while this week's Weekly Team Conference is due.
  *     Once Missed Entire Session = No shows the Note Type boxes, a bar offers to tick Team
  *     Conference, then the Team Conf walkthrough (modules/teamconf/bridge.js) steps through it.
@@ -30,8 +30,8 @@
  * keeps throwaway and hidden note tabs, so only a shown form panel counts.
  */
 (() => {
-  if (window.__wwpEvalStepsBridge5) return;
-  window.__wwpEvalStepsBridge5 = true;
+  if (window.__wwpEvalStepsBridge6) return;
+  window.__wwpEvalStepsBridge6 = true;
   const send = (type, detail) => document.dispatchEvent(new CustomEvent(type, { detail: JSON.stringify(detail) }));
 
   const TAB_ID = /^HCSclinicalformtab-\d+$/;
@@ -152,7 +152,7 @@
   }
 
   /* ---------- Insert plan of care ---------- */
-  const V = 'wwp:es5:';
+  const V = 'wwp:es6:';
   const read = e => { try { return JSON.parse(e.detail); } catch (err) { return {}; } };
   const status = (msg, err) => send(V + 'status', { msg, err: !!err });
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -262,25 +262,7 @@
     const disc = p.disc || (h.formCode === 'E81' ? 'OT' : 'PT');
     const ft = Ext.getCmp(tab.id);
     const r = teamRadio(el.id);
-    if (p.step === 'teamConf') {
-      if (!r) throw new Error('Couldn\'t find Team Conference Note on this eval. Open the first category (Patient History).');
-      if (!r.checked()) r.select();
-      const fs = fieldsetBy(tab, /weekly team conference/i);
-      if (fs) flash(fs);
-      return { ok: true, message: 'Team Conference Note is selected. Save the eval to keep it.' };
-    }
-    if (p.step === 'weekly') {
-      if (r && !r.checked()) { status('Selecting Team Conference Note…'); r.select(); await sleep(800); }
-      const UI = window.__wwpTeamConfUI;
-      status(`Opening the ${disc} Weekly Team Conference section…`);
-      let shown = false;
-      if (UI && ft) { for (let i = 0; i < 4 && !shown; i++) { shown = await UI.openTargetCat(ft, disc); if (!shown) await sleep(800); } }
-      else await openTeamCat(tab, disc);
-      if (!UI || !ft) return { ok: true, message: `Fill the ${disc} Weekly Team Conference Note to match the eval.` };
-      const msg = (p.sources || []).length ? 'Values to match come from this eval\'s saved answers.' : 'Save the eval first so its answers can be matched.';
-      UI.walkthrough(ft, disc, msg + (shown ? '' : ` Click <b>${disc} Weekly Team Conference Note</b> on the left, then press Check again.`), p.sources || [], null);
-      return { ok: true, message: 'Walking through the Weekly Team Conference section.' };
-    }
+    if (p.step === 'teamConf' || p.step === 'weekly') return teamConfFlow(p, disc, ft, tab, el, r);
     if (p.step === 'freq') {
       const re = /therapy requirements|requirements:?$/i;
       let fs = fieldsetBy(tab, re);
@@ -294,6 +276,58 @@
     }
     throw new Error('Nothing to do for that step here.');
   }
+  // The Team Conference steps (Jake, 12/31): read the eval's own category off the page (PT: "PT
+  // Current Functional Mobility - Admission Performance/Discharge Goals"; OT: "Activities of Daily
+  // Living"), not the saved note. Its blank dropdowns are walked through first (88 and the wheelchair
+  // defaults, teamconf-data.js), then the Weekly Team Conference is matched to what's on screen.
+  const SHORT = t => String(t || '').replace(/ - Admission Performance\/Discharge Goals$/i, '');
+  const plain = qs => qs.map(q => { const o = { ...q }; delete o.fields; return o; });
+  async function barClosed(panelId) {
+    const end = Date.now() + 30 * 60000;
+    while (Date.now() < end) {
+      await sleep(500);
+      if (!document.getElementById(panelId)) return false;
+      if (!document.querySelector('.wwp-tc-bar')) return true;
+    }
+    return false;
+  }
+  async function teamConfFlow(p, disc, ft, tab, el, r) {
+    const UI = window.__wwpTeamConfUI, TCR = window.WWPTeamConf;
+    if (!UI || !UI.questionsOf || !UI.clickCat || !TCR || !ft) throw new Error('The Team Conf helper isn\'t loaded on this page. Refresh WellSky (F5), then click the step again.');
+    if (r && !r.checked()) { status('Selecting Team Conference Note…'); r.select(); await sleep(800); }
+    const home = TCR.ROLES[disc].home;
+    const onPage = () => UI.questionsOf(ft).filter(q => q.fields.some(f => f.rendered));
+    const own = () => onPage().filter(q => TCR.isChecked(q, disc));
+    async function openHome() {
+      if (own().length) return true;
+      status(`Opening ${SHORT(home)}…`);
+      await UI.clickCat(ft, UI.catRe(home));
+      await waitFor(() => own().length, 8000, 300);
+      await sleep(800);
+      return own().length > 0;
+    }
+    if (!(await openHome())) throw new Error(`Couldn't open ${SHORT(home)}. Click it on the left, then click the step again.`);
+    // 1. The eval's own category, as it is on screen.
+    const first = TCR.compare(plain(onPage()), disc).issues.filter(i => i.q.role !== 'target');
+    if (first.length) {
+      UI.walkthrough(ft, disc, `<b>Step 1 of 2:</b> ${first.length} item${first.length > 1 ? 's' : ''} in ${esc(SHORT(home))} to complete first. ` +
+        'Press <b>Done</b> when you\'re finished, and the Weekly Team Conference is next.', [], null);
+      if (!(await barClosed(el.id))) return { ok: true, message: 'Stopped.' };
+      if (!(await openHome())) throw new Error(`Couldn't reopen ${SHORT(home)}. Click it on the left, then click the step again.`);
+    }
+    // 2. The Weekly Team Conference, matched to those answers. OT's Functional Mobility (toilet
+    //    transfer) isn't checked on the page, so its saved answers fill in.
+    const live = plain(own().filter(q => TCR.roleOf(q, disc) === 'source'));
+    const extra = (p.sources || []).filter(q => TCR.roleOf(q, disc) === 'source' && !live.some(x => x.id === q.id) && !TCR.isChecked(q, disc));
+    status(`Opening the ${disc} Weekly Team Conference section…`);
+    let shown = false;
+    for (let i = 0; i < 4 && !shown; i++) { shown = await UI.openTargetCat(ft, disc); if (!shown) await sleep(800); }
+    UI.walkthrough(ft, disc, `<b>${first.length ? 'Step 2 of 2: ' : ''}Weekly Team Conference</b>, matched to ${esc(SHORT(home))} as it is on screen.` +
+      (shown ? '' : ` Click <b>${disc} Weekly Team Conference Note</b> on the left, then press Check again.`), live.concat(extra), null);
+    return { ok: true, message: 'Walking through the Weekly Team Conference. Save the eval when it matches.' };
+  }
+  const esc = x => String(x == null ? '' : x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
   document.addEventListener(V + 'goStep', async e => {
     try { send(V + 'wentStep', await goStep(read(e))); }
     catch (err) { send(V + 'wentStep', { ok: false, error: err.message }); }
