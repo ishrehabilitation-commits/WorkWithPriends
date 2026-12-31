@@ -87,9 +87,15 @@
     const p2 = await Promise.all([
       hx('PT', Q.PT.noPickup, 'A'), hx('OT', Q.OT.noPickup, 'A'), hx('ST', Q.ST.noPickup, 'A'),
       hx('PT', Q.PT.fmp, 'F'), hx('OT', Q.OT.fmp, 'F'),
+      ...['PT', 'OT'].map(d => json(WS.HXHFRPT_URL, WS.buildHxBody({
+        userId, token, facility: fac, code: WS.PMH_QUESTION[d].code, cat: WS.PMH_QUESTION[d].cat,
+        quest: WS.PMH_QUESTION.quest, resp: WS.PMH_QUESTION.resp, from, to: today, dateType: 'A',
+      }))),
     ]);
     const noPickup = { PT: safeHx(p2[0], 'PT pickup'), OT: safeHx(p2[1], 'OT pickup'), ST: safeHx(p2[2], 'ST pickup') };
     const fmp = { PT: safeHx(p2[3], 'PT FMP'), OT: safeHx(p2[4], 'OT FMP') };
+    // Past Medical History comments (the schedule's Precautions/Diagnosis backup).
+    const pmh = { PT: safeHx(p2[5], 'PT history') || [], OT: safeHx(p2[6], 'OT history') || [] };
 
     // If a bulk FMP pull failed, ask per evaluated account from its eval date.
     for (const d of ['PT', 'OT']) {
@@ -99,7 +105,7 @@
       fmp[d] = res.flatMap(r => { try { return WS.parseHx(r.text); } catch { return []; } });
     }
 
-    return { ...WS.mergeData({ current, discharges, evals, noPickup, fmp, orders: orders || undefined, consults }), warnings };
+    return { ...WS.mergeData({ current, discharges, evals, noPickup, fmp, pmh, orders: orders || undefined, consults }), warnings };
   }
 
   window.WWPWellSky = { getSession, getUserId, post, dataHub, json, loadCensus };

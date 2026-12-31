@@ -41,6 +41,9 @@
     OT: { code: 'E81', cat: 1153, noPickup: 9803, fmp: 8657 },
     ST: { code: 'S80', cat: 1160, noPickup: 9805 },
   };
+  // "Past Medical History:" (Q7123), answer 45 "Additional Comments:" holds the eval's diagnosis
+  // text; it fills the schedule's Precautions/Diagnosis column when that's empty (OT before PT).
+  const PMH_QUESTION = { quest: 7123, resp: 45, PT: { code: 'E79', cat: 1024 }, OT: { code: 'E81', cat: 743 } };
 
   /* ---------- dates ---------- */
   function ymd(d) {
@@ -119,13 +122,13 @@
   }
 
   /* ---------- HXHFRPT (JSON) ---------- */
-  function buildHxBody({ userId, token, facility, code, cat, quest, from, to, dateType, account }) {
+  function buildHxBody({ userId, token, facility, code, cat, quest, from, to, dateType, account, resp = 1 }) {
     return JSON.stringify({
       name: 'HXHFRPT', timeout: 90000,
       data: {
         USERID: userId, PASSWD: token, ILEVEL: 6, ILEVELCODE: Number(facility), IFORMAPP: 'EMR',
         IFROMDATE: String(from), ITODATE: String(to),
-        ISELECTS: [{ CODE: code, CAT: cat, QUESTORTABLE: 'Q', QUESTTABLENUM: quest, RESP: 1, COL: 0, ROW: 0,
+        ISELECTS: [{ CODE: code, CAT: cat, QUESTORTABLE: 'Q', QUESTTABLENUM: quest, RESP: resp, COL: 0, ROW: 0,
           BEGINPARENS: '(', ENDPARENS: ')', ANDOR: '' }],
         INUMSELECTS: 1, IROLLUP: 'N', DATETYPE: dateType, INURSESTATION: '',
         IACCOUNT: account ? Number(account) : '',
@@ -154,6 +157,13 @@
       fmp: raw.fmp || 'No', oob: raw.oob || 'No', group: raw.group || 'No', team: raw.team || 1,
       found: /FMP\s*:/i.test(t), raw,
     };
+  }
+
+  // "Additional Comments: Pmh includes: ..." -> the text after "Additional Comments:", on one line.
+  function pmhText(t) {
+    const s = String(t || '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/gi, ' ');
+    const m = s.match(/Additional\s*Comments\s*:\s*([\s\S]*)$/i);
+    return (m ? m[1] : '').replace(/\s+/g, ' ').trim();
   }
 
   /* ---------- orders (HOHORLST) ---------- */
@@ -232,6 +242,7 @@
    *   evals:     { PT: rows, OT: rows, ST: rows }            (dataHub EMRFRMHDR)
    *   noPickup:  { PT: hxRows, OT: hxRows, ST: hxRows }       (optional)
    *   fmp:       { PT: hxRows, OT: hxRows }                   (optional)
+   *   pmh:       { PT: hxRows, OT: hxRows }                   (optional, Past Medical History comments)
    * }
    */
   function mergeData(src, now = new Date()) {
@@ -258,6 +269,11 @@
     for (const d of ['PT', 'OT']) {
       fmpIdx[d] = src.fmp?.[d] ? latestBy(src.fmp[d], r => r.ACC, r => Number(r.FORMDATE) * 10000 + Number(r.FORMTIME || 0)) : null;
       for (const r of src.fmp?.[d] || []) if (r.MRN) mrn.set(String(r.ACC), r.MRN);
+    }
+
+    const pmhIdx = {};
+    for (const d of ['PT', 'OT']) {
+      pmhIdx[d] = latestBy(src.pmh?.[d] || [], r => r.ACC, r => Number(r.FORMDATE) * 10000 + Number(r.FORMTIME || 0));
     }
 
     const consult = new Map();
@@ -296,6 +312,7 @@
         // FMP patients are Team 3; otherwise only what the eval form states (null = not stated).
         row.team = pf.raw.fmp === 'Yes' || of.raw.fmp === 'Yes' ? 3 : pf.raw.team || of.raw.team || null;
         row.fmpRaw = { PT: pf.raw, OT: of.raw };
+        row.pmh = pmhText(pmhIdx.OT.get(acct)?.RESPTEXT) || pmhText(pmhIdx.PT.get(acct)?.RESPTEXT);
         return row;
       })
       .sort((a, b) => a.room.localeCompare(b.room) || a.name.localeCompare(b.name));
@@ -402,6 +419,11 @@
       I: group, J: fmp('OT'), K: fmp('PT'), M: team,
       N: r.admitDate ? '{LINE1}' + mmdd(r.admitDate, true) : '',
       P: evals.length ? mmdd(Math.min(...evals)) : '',
+      // Precautions/Diagnosis (D) backup, written by the macro only into an empty D or one that
+      // says New Admit / New Eval: the eval's Past Medical History comments, or a New Admit
+      // banner while there's no PT or OT eval yet.
+      dx: r.pmh || '',
+      newAdmit: !r.PT.evalDate && !r.OT.evalDate ? '1' : '',
     };
   }
   /* Flags line for the Team sheets (second row of each patient, in D). Only what's wrong:
@@ -476,7 +498,7 @@
   }
 
   // flags/hold/code/mob are for the Team sheets only (BuildTeamSheets); older macros ignore them.
-  const SCHEDULE_COLS = ['room', 'A', 'C', 'F', 'G', 'H', 'I', 'J', 'K', 'M', 'N', 'P', 'acct', 'flags', 'hold', 'code', 'mob'];
+  const SCHEDULE_COLS = ['room', 'A', 'C', 'F', 'G', 'H', 'I', 'J', 'K', 'M', 'N', 'P', 'acct', 'flags', 'hold', 'code', 'mob', 'dx', 'newAdmit'];
   // Recent discharges ride on the first line as dc=room;name;mm/dd;to|room;name;... so a macro
   // that doesn't know them simply skips them (it only reads fillBlanks= from that line).
   function dischargeField(list) {
@@ -498,7 +520,7 @@
 
   const api = {
     RS, DATAHUB_URL, HXHFRPT_URL, ORDERS_URL, buildOrdersBody, buildConsultsBody, consultPhysiatrist, parseOrders, orderInfo, FACILITIES, EVAL_FORMS, HX_QUESTIONS, PATIENT_FIELDS, TYPE_LABEL,
-    ymd, daysAgoYmd, fmtDate, daysBetween, buildDataHubBody, patientListQuery, evalFormQuery, parseDataHub,
+    PMH_QUESTION, pmhText, ymd, daysAgoYmd, fmtDate, daysBetween, buildDataHubBody, patientListQuery, evalFormQuery, parseDataHub,
     buildHxBody, parseHx, parseFmp, scheduleRow, scheduleTsv, scheduleFlags, scheduleHolds, scheduleName, scheduleRoom, mergeData, typeKey, toCsv, CENSUS_COLUMNS, DISCHARGE_COLUMNS,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

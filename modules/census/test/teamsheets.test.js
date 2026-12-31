@@ -76,3 +76,21 @@ test('export carries code, hold, mob and recent discharges', () => {
   assert.match(tsv[0], /\tdc=107A;Sample, Al \(68M\);12\/29;Home with spouse$/);
   for (const c of ['flags', 'hold', 'code', 'mob']) assert.ok(tsv[1].split('\t').includes(c));
 });
+
+test('Precautions backup: Past Medical History comments, OT before PT, and the New Admit flag', () => {
+  assert.equal(WS.pmhText('Additional Comments: Pmh includes:\nSample dx A (10/23/26),  Sample dx B'), 'Pmh includes: Sample dx A (10/23/26), Sample dx B');
+  assert.equal(WS.pmhText('No comments here'), '');
+  const now = new Date(2026, 11, 31, 8, 0);
+  const pt = (acct, text, date) => ({ ACC: acct, FORMDATE: date, FORMTIME: '900', RESPTEXT: 'Additional Comments: ' + text });
+  const person = acct => ({ MMACCT: acct, MMPRMN: 'SAMP0010' + acct + 'A', MMNAME: 'SAMPLE, PAT', MMPAGE: 70, MMPSEX: 'F',
+    MMPCT1: 'LTCH', PHY_AM: 'DOE, ANN MD', MMADDT: '20261220', MMDSDT: 0 });
+  const { patients } = WS.mergeData({
+    current: [person('1'), person('2'), person('3')],
+    evals: { PT: [{ MMACCT: '1', FRMADT: '20261221' }, { MMACCT: '2', FRMADT: '20261221' }], OT: [{ MMACCT: '1', FRMADT: '20261222' }], ST: [] },
+    pmh: { PT: [pt('1', 'From PT', '20261221'), pt('2', 'Only PT', '20261221')], OT: [pt('1', 'From OT', '20261222')] },
+  }, now);
+  const rows = patients.map(WS.scheduleRow);
+  assert.deepEqual(rows.map(r => [r.dx, r.newAdmit]), [['From OT', ''], ['Only PT', ''], ['', '1']]);
+  const b = JSON.parse(WS.buildHxBody({ userId: 'U', token: 'T', facility: '204', code: 'E81', cat: 743, quest: 7123, resp: 45, from: 1, to: 2, dateType: 'A' }));
+  assert.deepEqual([b.data.ISELECTS[0].QUESTTABLENUM, b.data.ISELECTS[0].RESP], [7123, 45]);
+});
