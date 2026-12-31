@@ -245,7 +245,7 @@ picker in the header applies to every tab.
   ticks **Team Conference Note** at the top if it isn't (once per eval tab), so
   the Weekly Team Conference section and its **Plan of Care - STG & LTG** box
   show. Once the plan of care exists, **Insert plan of care** presses that box's
-  Plan of Care button, ticks Outcomes/Goals on *Physical Therapy: Mobility
+  Plan of Care button, ticks Outcomes/Goals and Interventions/Education on *Physical Therapy: Mobility
   Impairments* (OT: *Occupational Therapy: ADL Impairments*) and presses Insert;
   you check it and Save. Nothing is saved for you. Step 4 is done when that box
   has text, step 5 on a PT/OT EVAL LOW/MOD/HIGH charge (97161-97163,
@@ -283,7 +283,7 @@ picker in the header applies to every tab.
   enters it (or pick Low or Mod first), then **✓ Eval complete**. You press Save
   and Add yourself. A new eval no longer gets Team Conference Note ticked when it
   opens (the caseload answer decides), and an eval with Not required needs no
-  Team Conference or plan of care to be complete. Page events are `wwp:es7:*`.
+  Team Conference or plan of care to be complete. Page events are `wwp:es8:*`.
 
 **Settings** (the gear in the header) are saved per WellSky user name in this
 browser: which tabs to show and your default facility (Shreveport unless you
