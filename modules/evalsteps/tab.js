@@ -34,7 +34,7 @@
   const CL = window.WWPCaseload;
   const P = window.WWPPoc;
   const { getSession, getUserId, json, loadCensus } = window.WWPWellSky;
-  const EVENTS = 'wwp:es4';
+  const EVENTS = 'wwp:es5';
 
   // Team Conf's rules sometimes aren't in this world after a refresh (teamconf/tab.js).
   async function rules() {
@@ -85,12 +85,21 @@
       plan: plan.val, planErr: plan.err, charges: charges.val, chargeErr: charges.err,
       liveTeam: info.liveTeam == null ? null : info.liveTeam, unsaved: unsaved || (!note && !info.note) });
     const error = form.err ? `The eval couldn't be read (${form.err}).` : (!note && !unsaved ? 'This eval isn\'t in the Notes list yet. Save it, then Recheck.' : '');
-    return { steps, sum: ES.summary(steps), note, error };
+    // The eval's own answers, for the Team Conf walkthrough a click on step 2 starts.
+    const sources = form.val ? form.val.questions.filter(q => TC.roleOf(q, disc)) : [];
+    return { steps, sum: ES.summary(steps), note, error, sources };
   }
 
   const ICON = { done: '✓', todo: '○', unknown: '?' };
   const stepsHtml = steps => `<ol class="es-steps">${steps.map(s =>
     `<li class="es-${s.state}"><b>${ICON[s.state]}</b> <span>${esc(s.label)}</span>${s.note ? `<small>${esc(s.note)}</small>` : ''}</li>`).join('')}</ol>`;
+  // In the window each step not done is a link that starts it (Jake, 12/30).
+  const GO = { teamConf: 'Select it now', weekly: 'Open the section and walk through it', poc: 'Open the Plan of Care tab',
+    pocInEval: 'Insert the plan of care', charge: 'How to enter it', freq: 'Go to the Requirements box' };
+  const stepsLinks = steps => `<ol class="es-steps">${steps.map(s => {
+    const go = s.state !== 'done' && GO[s.id];
+    return `<li class="es-${s.state}${go ? ' go' : ''}"${go ? ` data-step="${s.id}" title="${esc(GO[s.id])}" role="button" tabindex="0"` : ''}><b>${ICON[s.state]}</b> <span>${esc(s.label)}</span>${go ? ' <i>›</i>' : ''}${s.note ? `<small>${esc(s.note)}</small>` : ''}</li>`;
+  }).join('')}</ol>`;
   const dots = steps => steps.map(s => `<i class="es-dot es-${s.state}" title="${esc(s.label)}${s.note ? ': ' + esc(s.note) : ''}">${ICON[s.state]}</i>`).join('');
 
   /* ---------- the Weekly Team Conference on a daily note opened in WellSky (Jake, 12/28) ---------- */
@@ -162,6 +171,10 @@
       .es-steps li { padding: 2px 0; }
       .es-steps li b { display: inline-block; width: 14px; }
       .es-steps small { display: block; margin-left: 18px; color: #5b6673; }
+      .es-steps li.go { cursor: pointer; border-radius: 4px; padding-left: 2px; }
+      .es-steps li.go:hover, .es-steps li.go:focus { background: #eef5fc; outline: none; }
+      .es-steps li.go span { color: #22476e; text-decoration: underline; }
+      .es-steps li.go i { font-style: normal; color: #22476e; }
       .es-done b { color: #1f7a33; } .es-todo b { color: #b07800; } .es-unknown b { color: #7a8591; }
       .prompt { margin: 0 0 6px; padding: 6px 8px; background: #eef5fc; border: 1px solid #c4dbf2; border-radius: 6px; }
       .prompt[hidden] { display: none; }
@@ -205,7 +218,8 @@
       const r = await checkEval(i);
       if (gen !== open.gen) return;
       setHeader(r.sum);
-      w$('.list').innerHTML = stepsHtml(r.steps);
+      w$('.list').innerHTML = stepsLinks(r.steps);
+      open.last = r;
       // Insert is offered once the plan exists and the eval's box doesn't hold it yet.
       const st = id => (r.steps.find(x => x.id === id) || {}).state;
       w$('[data-a=insertPoc]').hidden = !(st('poc') === 'done' && st('pocInEval') !== 'done');
@@ -262,6 +276,24 @@
     if (s.liveTeam !== lastTeam) { lastTeam = s.liveTeam; open.info = s; recheck(); }
   });
   document.addEventListener(`${EVENTS}:status`, e => { try { const d = JSON.parse(e.detail); if (d.msg) setMsg(d.msg, d.err); } catch { /* not ours */ } });
+  document.addEventListener(`${EVENTS}:wentStep`, e => {
+    let d = {};
+    try { d = JSON.parse(e.detail); } catch { /* ignore */ }
+    setMsg(d.ok ? d.message : d.error, !d.ok);
+    if (d.ok) { setTimeout(() => { open.flash = d.message; recheck(); }, 1500); }
+  });
+  async function goStep(id) {
+    const i = open.info;
+    if (!i) return;
+    const disc = discOf(i.formCode);
+    if (id === 'pocInEval') { w$('[data-a=insertPoc]').click(); return; }
+    if (id === 'poc') { await WWP.ui.openTab('poc'); setMsg('Plan of Care tab opened: Check plans of care, then Fill in WellSky for this patient.'); return; }
+    if (id === 'charge') { setMsg(`Enter the ${disc} EVAL LOW, MOD or HIGH charge for the eval date in Clinical Charging, then Recheck.`); return; }
+    await ensureBridge();
+    setMsg('Working…');
+    document.dispatchEvent(new CustomEvent(`${EVENTS}:goStep`, { detail: JSON.stringify({ step: id, disc, sources: (open.last && open.last.sources) || [] }) }));
+  }
+  win.addEventListener('keydown', e => { const li = e.target.closest && e.target.closest('li[data-step]'); if (li && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); goStep(li.dataset.step); } });
   document.addEventListener(`${EVENTS}:insertedPoc`, e => {
     let d = {};
     try { d = JSON.parse(e.detail); } catch { /* ignore */ }
@@ -271,6 +303,8 @@
 
 
   win.addEventListener('click', async e => {
+    const li = e.target.closest('li[data-step]');
+    if (li) { goStep(li.dataset.step); return; }
     const a = e.target.closest('[data-a]')?.dataset.a;
     if (!a) return;
     if (a === 'toggle') { open.collapsed = !open.collapsed; w$('.body').hidden = open.collapsed; w$('header button').textContent = open.collapsed ? '+' : '–'; if (!open.collapsed) recheck(); }

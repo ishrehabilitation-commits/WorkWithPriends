@@ -9,15 +9,20 @@
  *     the Plan of Care - STG & LTG box show;
  *   - on Insert plan of care: the box's Plan of Care button > WellSky's Plan of Care
  *     window > tick Outcomes/Goals on the discipline's problem > Insert.
- * Events are "wwp:es4:*" (bump the number whenever this file changes: a page open
+ * Events are "wwp:es5:*" (bump the number whenever this file changes: a page open
  * before an update keeps the old bridge).
- *   wwp:es4:state {open, kind ('eval' | 'daily'), disc, panelId, key, formCode, mode, name, noteDate, lv6, account, mrn, chartName, liveTeam}
+ *   wwp:es5:state {open, kind ('eval' | 'daily'), disc, panelId, key, formCode, mode, name, noteDate, lv6, account, mrn, chartName, liveTeam}
  *     sent whenever what's on screen changes. liveTeam: the "Team Conference Note"
  *     radio in that eval is checked (true / false), or null when it isn't on screen.
  *     autoTeam: true when this bridge just ticked it.
- *   wwp:es4:ping -> wwp:es4:pong, then the current state again.
- *   wwp:es4:insertPoc {disc, title} -> wwp:es4:status {msg, err} …, wwp:es4:insertedPoc {ok, error}
- *   wwp:es4:dailyTeamConf {key, panelId, tc: {disc, sources, message}}: a PT/OT daily note opened in
+ *   wwp:es5:ping -> wwp:es5:pong, then the current state again.
+ *   wwp:es5:insertPoc {disc, title} -> wwp:es5:status {msg, err} …, wwp:es5:insertedPoc {ok, error}
+ *   wwp:es5:goStep {step, disc, sources} -> wwp:es5:status …, wwp:es5:wentStep {ok, error, message}
+ *     a click on a step in the window (Jake, 12/30): teamConf ticks Team Conference Note;
+ *     weekly opens the Weekly Team Conference section and runs the Team Conf walkthrough
+ *     with the saved eval's answers; freq scrolls to the Requirements box (Full Form View if it
+ *     isn't shown). Plan of care and Insert are the dashboard's and insertPoc's.
+ *   wwp:es5:dailyTeamConf {key, panelId, tc: {disc, sources, message}}: a PT/OT daily note opened in
  *     WellSky (Add, Copy or Update; Jake, 12/28) while this week's Weekly Team Conference is due.
  *     Once Missed Entire Session = No shows the Note Type boxes, a bar offers to tick Team
  *     Conference, then the Team Conf walkthrough (modules/teamconf/bridge.js) steps through it.
@@ -25,8 +30,8 @@
  * keeps throwaway and hidden note tabs, so only a shown form panel counts.
  */
 (() => {
-  if (window.__wwpEvalStepsBridge4) return;
-  window.__wwpEvalStepsBridge4 = true;
+  if (window.__wwpEvalStepsBridge5) return;
+  window.__wwpEvalStepsBridge5 = true;
   const send = (type, detail) => document.dispatchEvent(new CustomEvent(type, { detail: JSON.stringify(detail) }));
 
   const TAB_ID = /^HCSclinicalformtab-\d+$/;
@@ -147,7 +152,7 @@
   }
 
   /* ---------- Insert plan of care ---------- */
-  const V = 'wwp:es4:';
+  const V = 'wwp:es5:';
   const read = e => { try { return JSON.parse(e.detail); } catch (err) { return {}; } };
   const status = (msg, err) => send(V + 'status', { msg, err: !!err });
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -244,6 +249,56 @@
     const done = await waitFor(() => !shownCmp(win) || (box.text && clean(box.text.value)), 10000);
     return { ok: true, message: done ? 'Plan of care inserted. Check it, then Save the eval.' : 'Insert pressed. Check the box, then Save the eval.' };
   }
+  /* ---------- a step clicked in the window ---------- */
+  const fieldsetBy = (root, re) => [...root.querySelectorAll('fieldset')].find(fs => {
+    const l = fs.querySelector('legend, .x-fieldset-header-text');
+    return l && re.test(clean(l.textContent)) && fs.offsetParent;
+  });
+  const flash = fs => { fs.scrollIntoView({ block: 'center' }); const o = fs.style.outline; fs.style.outline = '3px solid #fdd663';
+    setTimeout(() => { fs.style.outline = o; }, 2500); };
+  async function goStep(p) {
+    if (!current) throw new Error('Open the eval first.');
+    const { tab, el, h } = current;
+    const disc = p.disc || (h.formCode === 'E81' ? 'OT' : 'PT');
+    const ft = Ext.getCmp(tab.id);
+    const r = teamRadio(el.id);
+    if (p.step === 'teamConf') {
+      if (!r) throw new Error('Couldn\'t find Team Conference Note on this eval. Open the first category (Patient History).');
+      if (!r.checked()) r.select();
+      const fs = fieldsetBy(tab, /weekly team conference/i);
+      if (fs) flash(fs);
+      return { ok: true, message: 'Team Conference Note is selected. Save the eval to keep it.' };
+    }
+    if (p.step === 'weekly') {
+      if (r && !r.checked()) { status('Selecting Team Conference Note…'); r.select(); await sleep(800); }
+      const UI = window.__wwpTeamConfUI;
+      status(`Opening the ${disc} Weekly Team Conference section…`);
+      let shown = false;
+      if (UI && ft) { for (let i = 0; i < 4 && !shown; i++) { shown = await UI.openTargetCat(ft, disc); if (!shown) await sleep(800); } }
+      else await openTeamCat(tab, disc);
+      if (!UI || !ft) return { ok: true, message: `Fill the ${disc} Weekly Team Conference Note to match the eval.` };
+      const msg = (p.sources || []).length ? 'Values to match come from this eval\'s saved answers.' : 'Save the eval first so its answers can be matched.';
+      UI.walkthrough(ft, disc, msg + (shown ? '' : ` Click <b>${disc} Weekly Team Conference Note</b> on the left, then press Check again.`), p.sources || [], null);
+      return { ok: true, message: 'Walking through the Weekly Team Conference section.' };
+    }
+    if (p.step === 'freq') {
+      const re = /therapy requirements|requirements:?$/i;
+      let fs = fieldsetBy(tab, re);
+      if (!fs) {
+        const full = tab.querySelector('[data-qtip="Full Form View"]');
+        if (full) { status('Switching to Full Form View…'); fire(full); fs = await waitFor(() => fieldsetBy(tab, re), 8000); }
+      }
+      if (!fs) throw new Error('Couldn\'t find the Requirements box. Open the plan category on the left.');
+      flash(fs);
+      return { ok: true, message: 'Tick Not required, or fill in Number Days/weeks or Estimated Intensity.' };
+    }
+    throw new Error('Nothing to do for that step here.');
+  }
+  document.addEventListener(V + 'goStep', async e => {
+    try { send(V + 'wentStep', await goStep(read(e))); }
+    catch (err) { send(V + 'wentStep', { ok: false, error: err.message }); }
+  });
+
   let inserting = false;
   document.addEventListener(V + 'insertPoc', async e => {
     if (inserting) return;

@@ -256,7 +256,11 @@ picker in the header applies to every tab.
   the Caseload tab's Weekly Team Conference prompt too when this week's is still
   due: once Missed Entire Session = No, a bar offers **Add Team Conference**,
   ticks it and walks through the section with the last values. It works with the
-  dashboard closed. Page events are `wwp:es3:*`.
+  dashboard closed. In the window, each step not done yet is a link that starts it:
+  Team Conference ticks the radio, the weekly values open the section and run the
+  Team Conf walkthrough, the plan of care opens the Plan of Care tab, the plan of
+  care in the eval runs Insert plan of care, the charge says what to enter, and
+  the frequency scrolls to the Requirements box. Page events are `wwp:es5:*`.
 
 **Settings** (the gear in the header) are saved per WellSky user name in this
 browser: which tabs to show and your default facility (Shreveport unless you
