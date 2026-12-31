@@ -321,10 +321,11 @@
    * Goals for the plan, from the eval's answers. disc 'PT' or 'OT'.
    * -> { found, stg[], ltg[], skipped: [{ item, why }], error }
    */
+  // resp: the HXHFORM read, or questions already in evalQuestions' shape (the eval on screen).
   function buildGoals(resp, disc = 'PT') {
     const res = { found: false, stg: [], ltg: [], skipped: [], items: [], error: null };
     let qs;
-    try { qs = evalQuestions(resp); } catch (e) { res.error = "Couldn't read the eval: " + e.message; return res; }
+    try { qs = Array.isArray(resp) ? resp : evalQuestions(resp); } catch (e) { res.error = "Couldn't read the eval: " + e.message; return res; }
     // Weekly Team Conference questions have their own numbers, but keep to the eval's own categories anyway.
     qs = qs.filter(q => !/weekly team conference/i.test(q.cat));
     const byNum = new Map();

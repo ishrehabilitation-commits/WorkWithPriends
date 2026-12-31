@@ -9,8 +9,10 @@
  *    admit packet and fill the eval); the Eval Fill button is there for an Update too.
  *  - The Eval Steps tab lists the evals at the header's facility from the last 14 or
  *    30 days (yours by default), each with its status and steps.
- * Read only: nothing here changes WellSky. The Team Conf, Plan of Care and Eval Fill
- * tabs do the fixing.
+ *  - Guided eval (Jake, 12/31): the eval step by step in the window, from the chart review
+ *    (Eval Fill) to the charge and a completion notice. It fills fields and WellSky's windows
+ *    for the therapist to check; the therapist presses Save and Add.
+ * The steps list itself is read only. The Team Conf, Plan of Care and Eval Fill tabs do the fixing.
  * This file is self-contained so the simpler coworker version can load it as is.
  */
 (() => {
@@ -34,7 +36,7 @@
   const CL = window.WWPCaseload;
   const P = window.WWPPoc;
   const { getSession, getUserId, json, loadCensus } = window.WWPWellSky;
-  const EVENTS = 'wwp:es6';
+  const EVENTS = 'wwp:es7';
 
   // Team Conf's rules sometimes aren't in this world after a refresh (teamconf/tab.js).
   async function rules() {
@@ -87,7 +89,7 @@
     const error = form.err ? `The eval couldn't be read (${form.err}).` : (!note && !unsaved ? 'This eval isn\'t in the Notes list yet. Save it, then Recheck.' : '');
     // The eval's own answers, for the Team Conf walkthrough a click on step 2 starts.
     const sources = form.val ? form.val.questions.filter(q => TC.roleOf(q, disc)) : [];
-    return { steps, sum: ES.summary(steps), note, error, sources };
+    return { steps, sum: ES.summary(steps), note, error, sources, questions: form.val ? form.val.questions : [], evalDate };
   }
 
   const ICON = { done: '✓', todo: '○', unknown: '?' };
@@ -182,15 +184,27 @@
       .row button, .prompt button { font: inherit; padding: 3px 9px; border: 1px solid #9aa8b6; border-radius: 4px; background: #f7f9fb; cursor: pointer; }
       .row button.primary, .prompt button.primary { background: #22476e; border-color: #22476e; color: #fff; }
       .msg { margin: 4px 0 0; color: #5b6673; } .msg.err { color: #b2412f; }
+      .guide { margin: 0 0 8px; padding: 7px 8px; background: #f4f8fc; border: 1px solid #c4dbf2; border-radius: 6px; }
+      .guide[hidden] { display: none; }
+      .guide .gh { display: flex; justify-content: space-between; font-weight: 600; color: #22476e; margin-bottom: 3px; }
+      .guide .gh small { font-weight: 400; color: #5b6673; }
+      .guide p { margin: 3px 0; }
+      .guide ul { margin: 3px 0; padding-left: 16px; }
+      .guide .busy::before { content: '⏳ '; }
+      .guide .bad { color: #b2412f; } .guide .good { color: #1f7a33; }
+      .guide label.ch { display: block; padding: 1px 0; cursor: pointer; }
+      .guide .finish { font-size: 14px; font-weight: 600; color: #1f7a33; }
+      .guide .row button[disabled] { opacity: .55; cursor: default; }
     </style>
     <div class="box" role="dialog" aria-label="Eval steps">
       <header class="grey" data-a="toggle" title="Show or hide the steps"><span class="t"></span><span class="s"></span><button type="button" data-a="toggle" aria-label="Show or hide">–</button></header>
       <div class="body">
-        <p class="prompt" hidden>New eval. Fill it from the admit packet?
-          <span class="row"><button type="button" class="primary" data-a="fill">Open Eval Fill</button><button type="button" data-a="nofill">Not now</button></span></p>
+        <p class="prompt" hidden>New eval. Start the guided eval? It reviews the chart first (fills the eval from the admit packet), then walks you through the rest.
+          <span class="row"><button type="button" class="primary" data-a="guide">Open Eval Fill</button><button type="button" data-a="nofill">Not now</button></span></p>
+        <div class="guide" hidden></div>
         <div class="list"></div>
         <p class="msg" role="status"></p>
-        <div class="row"><button type="button" class="primary" data-a="insertPoc" hidden title="Opens the Plan of Care - STG &amp; LTG box's Plan of Care window, ticks Outcomes/Goals on this discipline's problem and presses Insert. You check it and Save.">Insert plan of care</button><button type="button" data-a="recheck">Recheck</button><button type="button" data-a="fill">Eval Fill</button></div>
+        <div class="row"><button type="button" class="primary" data-a="insertPoc" hidden title="Opens the Plan of Care - STG &amp; LTG box's Plan of Care window, ticks Outcomes/Goals on this discipline's problem and presses Insert. You check it and Save.">Insert plan of care</button><button type="button" data-a="recheck">Recheck</button><button type="button" data-a="fill">Eval Fill</button><button type="button" data-a="guide" title="The eval step by step: chart review, Requirements, the values, Team Conference, plan of care, Save and the charge">Guided eval</button></div>
       </div>
     </div>`;
   document.documentElement.appendChild(host);
@@ -260,7 +274,16 @@
   document.addEventListener(`${EVENTS}:state`, e => {
     let s;
     try { s = JSON.parse(e.detail); } catch { return; }
-    if (!s.open) { lastKey = ''; hideWindow(); return; }
+    // The guided eval keeps its window while WellSky shows the Plan of Care screen, or closes the
+    // eval after Save (the charges window comes next).
+    if (!s.open) { lastKey = ''; if (guide.on) { guide.away = true; return; } hideWindow(); return; }
+    if (guide.on && s.kind === 'eval' && guide.same(s)) {
+      guide.away = false;
+      if (s.key !== lastKey) { lastKey = s.key; open.info = { ...open.info, ...s }; lastTeam = s.liveTeam; }
+      else if (s.liveTeam !== lastTeam) { lastTeam = s.liveTeam; open.info = s; recheck(); }
+      return;
+    }
+    if (guide.on && s.kind === 'eval') guideStop();
     // A PT/OT daily note (Add, Copy or Update in WellSky): no steps window, only this week's
     // Weekly Team Conference prompt when it's due.
     if (s.kind === 'daily') {
@@ -305,6 +328,8 @@
 
 
   win.addEventListener('click', async e => {
+    const g = e.target.closest('[data-g]');
+    if (g) { if (!g.disabled) guideClick(g.dataset.g, g); return; }
     const li = e.target.closest('li[data-step]');
     if (li) { goStep(li.dataset.step); return; }
     const a = e.target.closest('[data-a]')?.dataset.a;
@@ -319,6 +344,7 @@
       setMsg('Inserting the plan of care…');
       document.dispatchEvent(new CustomEvent(`${EVENTS}:insertPoc`, { detail: JSON.stringify({ disc, title: POC_TITLE[disc] }) }));
     }
+    else if (a === 'guide') { if (open.info) open.prompted.add(open.info.key); w$('.prompt').hidden = true; guideStart(); }
     else if (a === 'nofill') { if (open.info) open.prompted.add(open.info.key); w$('.prompt').hidden = true; }
     else if (a === 'fill') {
       if (open.info) open.prompted.add(open.info.key);
@@ -326,6 +352,289 @@
       await WWP.ui.openTab('evalfill');
       document.dispatchEvent(new CustomEvent('wwp-evalfill-read'));
     }
+  });
+
+  /* ---------- the guided eval (Jake, 12/31) ---------- */
+  // The eval as one procedure in this window (the order is ES.GUIDE): chart review with Eval Fill,
+  // the caseload question and the Requirements box, the home category's values, balance (optional),
+  // Endurance (required), then on the caseload: Team Conference, the Weekly Team Conference, this
+  // patient's plan of care and its insert. Last: Save, the charge (High complexity preselected, one
+  // click to enter it; Jake, 12/31) and a completion notice. The therapist presses Save in WellSky
+  // and Add in the Plan of Care window; nothing here does.
+  const guide = {
+    on: false, step: null, caseload: null, disc: null, who: '', note: '', run: 0, away: false, rows: [], pick: '',
+    same(s) { return !!this.who && `${s.account}|${s.formCode}` === this.who; },
+  };
+  const G = s => w$('.guide').querySelector(s);
+  const NAMES = { review: 'Chart review', caseload: 'Caseload', basics: 'Values', balance: 'Balance', endurance: 'Endurance', teamConf: 'Team Conference',
+    weekly: 'Weekly Team Conference', poc: 'Plan of care', pocInEval: 'Insert plan of care', save: 'Save', charge: 'Charge', done: 'Done' };
+  function guideCall(action, detail = {}, ms = 60000) {
+    const id = Math.random().toString(36).slice(2);
+    return new Promise(resolve => {
+      const on = e => {
+        let d; try { d = JSON.parse(e.detail); } catch { return; }
+        if (d.id !== id) return;
+        clearTimeout(t); document.removeEventListener(`${EVENTS}:guided`, on); resolve(d);
+      };
+      const t = setTimeout(() => { document.removeEventListener(`${EVENTS}:guided`, on); resolve({ ok: false, error: "WellSky didn't answer." }); }, ms);
+      document.addEventListener(`${EVENTS}:guided`, on);
+      document.dispatchEvent(new CustomEvent(`${EVENTS}:guide`, { detail: JSON.stringify({ ...detail, action, id, disc: guide.disc }) }));
+    });
+  }
+  // One card: what to do now, and its buttons ([label, data-g, primary]).
+  function card(body, buttons = []) {
+    const list = ES ? ES.guideSteps(guide.caseload) : [];
+    const n = list.indexOf(guide.step);
+    w$('.guide').innerHTML = `<div class="gh"><span>${esc(NAMES[guide.step] || '')}</span><small>${n >= 0 ? `Step ${n + 1} of ${list.length}` : ''}
+      <button type="button" data-g="stop" title="Stop the guided eval" style="border:0;background:none;cursor:pointer;color:#5b6673">✕</button></small></div>${body}` +
+      (buttons.length ? `<div class="row">${buttons.map(([l, g, pr]) => `<button type="button" data-g="${g}"${pr ? ' class="primary"' : ''}>${esc(l)}</button>`).join('')}</div>` : '');
+  }
+  const busy = text => card(`<p class="busy">${esc(text)}</p>`);
+  const lis = xs => `<ul>${xs.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`;
+
+  async function guideStart() {
+    const i = open.info;
+    if (!i) return;
+    try { await esRules(); } catch (e) { setMsg(e.message, true); return; }
+    await ensureBridge();
+    await chrome.runtime.sendMessage({ type: 'wwp:injectTeamConf' }).catch(() => null);
+    Object.assign(guide, { on: true, caseload: null, disc: discOf(i.formCode), who: `${i.account}|${i.formCode}`, run: guide.run + 1, away: false, rows: [], pick: '' });
+    w$('.guide').hidden = false;
+    w$('.body').hidden = false; open.collapsed = false;
+    guideGo('review');
+  }
+  function guideStop() {
+    guide.on = false; guide.step = null; guide.run++;
+    w$('.guide').hidden = true; w$('.guide').innerHTML = '';
+    if (guide.away) { guide.away = false; hideWindow(); }
+  }
+  const next = () => { const n = ES.nextGuideStep(guide.step, guide.caseload); if (n) guideGo(n); };
+  function guideGo(step) {
+    guide.step = step;
+    const run = guide.run;
+    const live = () => guide.on && run === guide.run && guide.step === step;
+    (STEP_DO[step] || (() => card('<p>?</p>')))(live).catch(e => { if (live()) card(`<p class="bad">${esc(e.message)}</p>`, [['Try again', 'retry', true], ['Skip', 'skip']]); });
+  }
+
+  // 1) Chart review: Eval Fill reads the admit packet (Processing…), checks it's this patient,
+  //    then Quick fill, Confident only, on the PT or OT eval that's open.
+  async function review(live, sameAnyway) {
+    busy('Processing the admit packet…');
+    await WWP.ui.openTab('evalfill');
+    for (let k = 0; k < 20 && !window.WWPEvalFillAuto; k++) await new Promise(r => setTimeout(r, 150));
+    if (!window.WWPEvalFillAuto) throw new Error("Eval Fill didn't open.");
+    const out = await window.WWPEvalFillAuto({ sameAnyway, progress: msg => { if (live()) busy(`Processing: ${msg}`); } });
+    if (!live()) return;
+    if (out.nameMismatch) {
+      card(`<p class="bad">The packet is for <b>${esc(out.packetName)}</b>, but the open chart is <b>${esc(out.chartName)}</b>.</p>`,
+        [["It's the same patient", 'same', true], ['Skip the fill', 'skip']]);
+      return;
+    }
+    if (!out.ok) { card(`<p class="bad">${esc(out.error)}</p>`, [['Try again', 'retry', true], ['Skip the fill', 'skip']]); return; }
+    card(`<p class="good">✓ ${esc(out.message)}</p>`, [['Next', 'next', true]]);
+  }
+  // 2) The caseload question, then the Requirements box.
+  async function caseload() {
+    card('<p>Is this patient being picked up for the therapy caseload?</p>', [['Yes', 'yes', true], ['No', 'no']]);
+  }
+  async function setRequirements(live, yes) {
+    guide.caseload = yes;
+    busy('Filling the Requirements box…');
+    const out = await guideCall('requirements', { caseload: yes, days: ES.REQ_VALUES.days, minutes: ES.REQ_VALUES.minutes });
+    if (!live()) return;
+    if (!out.ok) { card(`<p class="bad">${esc(out.error)}</p>`, [['Try again', yes ? 'yes' : 'no', true], ["I've done it", 'next']]); return; }
+    open.flash = out.message;
+    next();
+  }
+  // 3) The home category's values: the Team Conf bar walks through the blanks, then every
+  //    dropdown needs a value and, on the caseload, at least one discharge goal.
+  async function basics(live, walk = true) {
+    busy(`Opening ${guide.disc === 'OT' ? 'Activities of Daily Living' : 'PT Current Functional Mobility'}…`);
+    const out = await guideCall('basics', { walk }, 31 * 60000);
+    if (!live()) return;
+    if (!out.ok) throw new Error(out.error);
+    const c = ES.basicsCheck(out.questions, guide.disc, guide.caseload);
+    if (!c.ok) { card(`<p class="bad">Before going on:</p>${lis(c.problems)}`, [['Check again', 'recheck', true]]); return; }
+    open.flash = `Values complete${c.goals ? `, ${c.goals} goal${c.goals > 1 ? 's' : ''}` : ''}.`;
+    next();
+  }
+  // 3b) Balance (may be left blank), 3c) Endurance (required, on the tolerance scale).
+  async function balance(live) {
+    busy('Finding the balance dropdowns…');
+    const out = await guideCall('focus', { what: 'balance' });
+    if (!live()) return;
+    if (!out.ok) { card(`<p class="bad">${esc(out.error)}</p>`, [['Skip', 'next', true]]); return; }
+    const b = ES.balanceEndurance(out.questions, P.toleranceLevel).balance;
+    card(`<p>The 4 balance dropdowns (optional):</p>${lis(b.map(x => `${x.label.replace(/:$/, '')}: ${x.value || '(blank)'}`))}`, [['Next', 'next', true], ['Skip', 'next']]);
+  }
+  async function endurance(live) {
+    busy('Finding the Endurance box…');
+    const out = await guideCall('focus', { what: 'endurance' });
+    if (!live()) return;
+    if (!out.ok) throw new Error(out.error);
+    const e = ES.balanceEndurance(out.questions, P.toleranceLevel).endurance;
+    if (!e.ok) { card(`<p class="bad">${esc(e.problem)}</p>`, [['Check again', 'retry', true]]); return; }
+    open.flash = `Endurance reads ${e.level}.`;
+    card(`<p class="good">✓ Endurance: ${esc(e.text)} (${esc(e.level)})</p>`, [[guide.caseload ? 'Next' : 'Next: Save', 'next', true]]);
+  }
+  // 4B) Team Conference Note, 5) the Weekly Team Conference from the values above.
+  async function teamConf(live) {
+    busy('Selecting Team Conference Note…');
+    const out = await guideCall('tickTeam');
+    if (!live()) return;
+    if (!out.ok) throw new Error(out.error);
+    await new Promise(r => setTimeout(r, 800));
+    if (live()) next();
+  }
+  async function weekly(live) {
+    busy('Filling the Weekly Team Conference. Press Done on the bar at the top when it matches.');
+    const out = await guideCall('weekly', { sources: (open.last && open.last.sources) || [] }, 31 * 60000);
+    if (!live()) return;
+    if (!out.ok) throw new Error(out.error);
+    next();
+  }
+  // 6) This patient's plan of care, built from the eval on screen (poc-data.js), filled into WellSky's
+  //    Add Problem window like the Plan of Care tab. The therapist reviews it and presses Add.
+  const POC = 'wwp:poc4:';
+  const pocOnce = (type, ms, fallback) => new Promise(resolve => {
+    const t = setTimeout(() => { document.removeEventListener(type, on); resolve(fallback); }, ms);
+    const on = e => { clearTimeout(t); document.removeEventListener(type, on); try { resolve(JSON.parse(e.detail)); } catch { resolve(fallback); } };
+    document.addEventListener(type, on);
+  });
+  const pocSend = (type, d) => document.dispatchEvent(new CustomEvent(type, { detail: JSON.stringify(d) }));
+  async function pocBridge() {
+    const ping = async ms => { const p = pocOnce(POC + 'pong', ms, null); pocSend(POC + 'ping', {}); return !!(await p); };
+    if (await ping(500)) return true;
+    await chrome.runtime.sendMessage({ type: 'wwp:injectPoc' }).catch(() => null);
+    return ping(1000);
+  }
+  async function planNow() {
+    const i = open.info, { token } = await getSession(), userId = await getUserId();
+    const res = await json('/Interactant/get/HOHCPLNL', P.buildPlanBody({ userId, token, facility: i.lv6, account: i.account, mrn: i.mrn }));
+    if (!res.ok) throw new Error(`The plan of care couldn't be read (HTTP ${res.status}).`);
+    return P.planStatus(P.parsePlan(res.text), guide.disc, today());
+  }
+  async function poc(live) {
+    busy('Checking the plan of care…');
+    if ((await planNow()).present) { if (live()) { open.flash = 'The plan of care is already there.'; next(); } return; }
+    busy('Building goals from the eval…');
+    const out = await guideCall('readEval');
+    if (!out.ok) throw new Error(out.error);
+    const i = open.info;
+    let irf = false;
+    try { const c = await loadCensus(i.lv6, 1, () => {}); const p = c.patients.find(x => String(x.acct) === String(i.account)); irf = P.isIrf(p); } catch { /* LTAC: LTGs only */ }
+    const qs = ES.mergeQuestions(out.questions, open.last && open.last.questions);
+    const goals = P.goalsFor(P.buildGoals(ES.asEvalQuestions(qs), guide.disc), irf);
+    if (!live()) return;
+    if (!goals.found || !goals.ltg.length) { card(`<p class="bad">${esc(goals.error || 'No goals could be built from the eval.')}</p>`, [['Check again', 'retry', true], ['Skip', 'next']]); return; }
+    const evalDate = (open.last && open.last.evalDate) || i.noteDate || today();
+    const ivs = ((await WWP.ui.prefs.get('poc').catch(() => null)) || {}).ivs || {};
+    const plan = P.fillPlan(evalDate, goals, guide.disc, today());
+    plan.interventions = P.chooseInterventions(plan.interventions, ivs[guide.disc]);
+    guide.plan = { lv6: i.lv6, account: i.account, mrn: i.mrn || '', ...plan };
+    card(`<p>${esc(plan.problem)}${irf ? '' : ' (LTAC: LTGs only)'}:</p>${lis([...plan.stg.map(g => 'STG: ' + g.text), ...plan.ltg.map(g => 'LTG: ' + g.text)])}
+      <p>Interventions: ${esc(plan.interventions.join(', '))}</p>`, [['Fill the plan of care', 'pocFill', true], ['Skip', 'next']]);
+  }
+  async function pocFill(live) {
+    if (!guide.plan) return;
+    if (!guide.plan.interventions.length) { card('<p class="bad">None of your chosen interventions apply. Pick more in the Plan of Care tab.</p>', [['Try again', 'retry', true]]); return; }
+    if (!await pocBridge()) throw new Error("WellSky isn't answering the extension. Refresh the WellSky page (F5) and try again.");
+    busy('Filling the Plan of Care window…');
+    const done = pocOnce(POC + 'filled', 180000, { ok: false, error: 'WellSky took too long. Check the Plan of Care window.' });
+    pocSend(POC + 'fill', guide.plan);
+    const out = await done;
+    if (!live()) return;
+    if (!out.ok) throw new Error(out.error);
+    busy('Review the plan of care, then press Add in WellSky.');
+    const waited = pocOnce(POC + 'waited', 60 * 60000, { result: 'stop' });
+    pocSend(POC + 'wait', { account: guide.plan.account, label: 'Review the plan of care, then press Add. The guided eval goes on after.' });
+    const w = await waited;
+    if (!live()) return;
+    if (w.result === 'stop') { card('<p>Stopped at the plan of care.</p>', [['Try again', 'retry', true], ['Skip', 'next']]); return; }
+    busy('Checking the plan of care…');
+    if ((await planNow()).present) { if (live()) { open.flash = 'Plan of care added.'; next(); } return; }
+    if (live()) card('<p class="bad">The plan of care isn\'t there. Was Add pressed?</p>', [['Check again', 'pocCheck', true], ['Fill again', 'pocFill']]);
+  }
+  // 7) Insert it into the eval.
+  async function pocInEval(live) {
+    busy('Going back to the eval…');
+    await guideCall('activateEval');
+    busy('Inserting the plan of care…');
+    const out = await guideCall('insertPoc', { title: POC_TITLE[guide.disc] }, 90000);
+    if (!live()) return;
+    if (!out.ok) { card(`<p class="bad">${esc(out.error)}</p>`, [['Try again', 'retry', true], ["I've inserted it", 'next']]); return; }
+    open.flash = out.message;
+    next();
+  }
+  // 8) Save, then the charges window: the eval's High complexity charge preselected, entered after one click.
+  async function save(live) {
+    card(`<p><b>Save the eval in WellSky now.</b> The charges window opens next, with ${esc(ES.highCharge(guide.disc))} ready to enter.</p>`,
+      [["No charges window came up", 'nocharge']]);
+    const out = await guideCall('findCharge', { want: ES.highCharge(guide.disc), ms: 30 * 60000 }, 31 * 60000);
+    if (!live()) return;
+    if (!out.ok) { card(`<p class="bad">${esc(out.error)}</p>`, [['Wait again', 'retry', true], ["No charges window came up", 'nocharge']]); return; }
+    guide.rows = ES.chargeChoices(out.rows, guide.disc);
+    guideGo('charge');
+  }
+  async function charge() {
+    const rows = guide.rows || [];
+    const want = ES.highCharge(guide.disc);
+    if (!rows.length) {
+      card(`<p>Pick <b>${esc(want)}</b> in the charges window and save it there, then press Done.</p>`, [['Done', 'next', true]]);
+      return;
+    }
+    guide.pick = (rows.find(r => r.wanted) || rows[0]).desc;
+    card(`<p>Enter this eval's charge:</p>${rows.map(r => `<label class="ch"><input type="radio" name="ch" value="${esc(r.desc)}"${r.desc === guide.pick ? ' checked' : ''}> ${esc(r.desc)}</label>`).join('')}`,
+      [[`Enter ${guide.pick}`, 'enter', true]]);
+  }
+  async function enterCharge(live) {
+    busy(`Entering ${guide.pick}…`);
+    const out = await guideCall('enterCharge', { desc: guide.pick }, 30000);
+    if (!live()) return;
+    if (!out.ok) { card(`<p class="bad">${esc(out.error)}</p>`, [['Done', 'next', true]]); return; }
+    if (!out.pressed) { card(`<p>${esc(out.message)}</p>`, [['Done', 'next', true]]); return; }
+    open.flash = out.message;
+    next();
+  }
+  // The completion notice. The steps are checked again from WellSky; anything still open stays a link.
+  async function finish(live) {
+    busy('Checking the eval…');
+    // Saved now: read it as a saved eval (a new one's header carried its date).
+    if (open.info) open.info = { ...open.info, mode: 'update' };
+    await new Promise(r => setTimeout(r, 2500));
+    await recheck();
+    if (!live()) return;
+    const sum = open.last && open.last.sum;
+    if (sum && sum.complete) {
+      card(`<p class="finish">✓ Eval complete</p><p>${esc(guide.disc)} eval for ${esc(open.info.name || open.info.chartName || 'this patient')} is done.</p>`, [['Close', 'stop', true]]);
+    } else {
+      card(`<p>Saved. ${sum ? `${sum.done} of ${sum.total} steps done` : ''}: the steps below that are still open are links. WellSky can take a minute to list a new eval, so Recheck if one looks wrong.</p>`, [['Recheck', 'finish', true], ['Close', 'stop']]);
+    }
+  }
+  const STEP_DO = {
+    review: live => review(live, false), caseload, basics: live => basics(live, true), balance, endurance, teamConf, weekly, poc, pocInEval, save, charge, done: finish,
+  };
+  function guideClick(g) {
+    const run = guide.run, step = guide.step;
+    const live = () => guide.on && run === guide.run && guide.step === step;
+    const fail = e => { if (live()) card(`<p class="bad">${esc(e.message)}</p>`, [['Try again', 'retry', true], ['Skip', 'skip']]); };
+    if (g === 'stop') { guideStop(); return; }
+    if (g === 'next' || g === 'skip') { next(); return; }
+    if (g === 'retry') { guideGo(step); return; }
+    if (g === 'same') { review(live, true).catch(fail); return; }
+    if (g === 'yes' || g === 'no') { setRequirements(live, g === 'yes').catch(fail); return; }
+    if (g === 'recheck') { basics(live, true).catch(fail); return; }
+    if (g === 'pocFill') { pocFill(live).catch(fail); return; }
+    if (g === 'pocCheck') { planNow().then(st => { if (!live()) return; if (st.present) next(); else card('<p class="bad">Still no plan of care.</p>', [['Check again', 'pocCheck', true], ['Fill again', 'pocFill']]); }).catch(fail); return; }
+    if (g === 'nocharge') { guide.rows = []; guideGo('charge'); return; }
+    if (g === 'enter') { enterCharge(live).catch(fail); return; }
+    if (g === 'finish') { finish(live).catch(fail); }
+  }
+
+  w$('.guide').addEventListener('change', e => {
+    if (e.target.name !== 'ch') return;
+    guide.pick = e.target.value;
+    const b = G('[data-g=enter]'); if (b) b.textContent = `Enter ${guide.pick}`;
   });
 
   // The page helper may be from before an update (main-world scripts only load with the page).

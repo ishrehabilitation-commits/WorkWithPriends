@@ -4,25 +4,28 @@
  * or opened with Update ("Update to Form: … for NAME (MM/DD/YYYY)"), and tells the
  * dashboard which one is on screen so it can show the eval's six steps in a small
  * window while it stays open. Never saves. It changes the eval only:
- *   - when an eval opens: ticks "Team Conference Note" at the top if it isn't
- *     (Jake, 12/28), once per eval tab, so its Weekly Team Conference section and
+ *   - when an eval opened with Update shows: ticks "Team Conference Note" at the top if it
+ *     isn't (Jake, 12/28), once per eval tab (a new eval waits for the guided eval's caseload answer), so its Weekly Team Conference section and
  *     the Plan of Care - STG & LTG box show;
  *   - on Insert plan of care: the box's Plan of Care button > WellSky's Plan of Care
  *     window > tick Outcomes/Goals on the discipline's problem > Insert.
- * Events are "wwp:es6:*" (bump the number whenever this file changes: a page open
+ * Events are "wwp:es7:*" (bump the number whenever this file changes: a page open
  * before an update keeps the old bridge).
- *   wwp:es6:state {open, kind ('eval' | 'daily'), disc, panelId, key, formCode, mode, name, noteDate, lv6, account, mrn, chartName, liveTeam}
+ *   wwp:es7:state {open, kind ('eval' | 'daily'), disc, panelId, key, formCode, mode, name, noteDate, lv6, account, mrn, chartName, liveTeam}
  *     sent whenever what's on screen changes. liveTeam: the "Team Conference Note"
  *     radio in that eval is checked (true / false), or null when it isn't on screen.
  *     autoTeam: true when this bridge just ticked it.
- *   wwp:es6:ping -> wwp:es6:pong, then the current state again.
- *   wwp:es6:insertPoc {disc, title} -> wwp:es6:status {msg, err} …, wwp:es6:insertedPoc {ok, error}
- *   wwp:es6:goStep {step, disc, sources} -> wwp:es6:status …, wwp:es6:wentStep {ok, error, message}
+ *   wwp:es7:ping -> wwp:es7:pong, then the current state again.
+ *   wwp:es7:insertPoc {disc, title} -> wwp:es7:status {msg, err} …, wwp:es7:insertedPoc {ok, error}
+ *   wwp:es7:goStep {step, disc, sources} -> wwp:es7:status …, wwp:es7:wentStep {ok, error, message}
  *     a click on a step in the window (Jake, 12/30): teamConf ticks Team Conference Note;
  *     weekly opens the Weekly Team Conference section and runs the Team Conf walkthrough
  *     with the saved eval's answers; freq scrolls to the Requirements box (Full Form View if it
  *     isn't shown). Plan of care and Insert are the dashboard's and insertPoc's.
- *   wwp:es6:dailyTeamConf {key, panelId, tc: {disc, sources, message}}: a PT/OT daily note opened in
+ *   wwp:es7:guide {id, action, …} -> wwp:es7:guided {id, ok, error, …}: the guided eval's page steps
+ *     (Jake, 12/31): requirements, basics, focus, readEval, activateEval, tickTeam, weekly, insertPoc,
+ *     findCharge (waits for the charges window after Save), enterCharge (after the therapist's one click).
+ *   wwp:es7:dailyTeamConf {key, panelId, tc: {disc, sources, message}}: a PT/OT daily note opened in
  *     WellSky (Add, Copy or Update; Jake, 12/28) while this week's Weekly Team Conference is due.
  *     Once Missed Entire Session = No shows the Note Type boxes, a bar offers to tick Team
  *     Conference, then the Team Conf walkthrough (modules/teamconf/bridge.js) steps through it.
@@ -30,8 +33,8 @@
  * keeps throwaway and hidden note tabs, so only a shown form panel counts.
  */
 (() => {
-  if (window.__wwpEvalStepsBridge6) return;
-  window.__wwpEvalStepsBridge6 = true;
+  if (window.__wwpEvalStepsBridge7) return;
+  window.__wwpEvalStepsBridge7 = true;
   const send = (type, detail) => document.dispatchEvent(new CustomEvent(type, { detail: JSON.stringify(detail) }));
 
   const TAB_ID = /^HCSclinicalformtab-\d+$/;
@@ -122,7 +125,9 @@
     const chart = chartOf(tab) || {};
     // Tick Team Conference Note once per eval tab (Jake, 12/28). If the therapist unticks it, leave it.
     let autoTeam = false;
-    if (h.kind === 'eval' && !ticked.has(tab.id)) {
+    // Not on a new eval (Jake, 12/31): the guided eval asks first whether the patient goes on the
+    // caseload, and ticks it only then.
+    if (h.kind === 'eval' && h.mode !== 'new' && !ticked.has(tab.id)) {
       const r = teamRadio(el.id);
       if (r) {
         ticked.add(tab.id);
@@ -130,13 +135,14 @@
       }
     }
     current = { tab, el, h };
+    if (h.kind === 'eval') lastEval = { tabId: tab.id, panelId: el.id };
     return { open: true, kind: h.kind, disc: h.disc, panelId: el.id, autoTeam, key: `${chart.account || ''}|${h.formCode}|${h.date || 'new'}|${tab.id}`, formCode: h.formCode, mode: h.mode,
       name: h.name, noteDate: h.date, lv6: chart.lv6 || '', account: chart.account || '', mrn: chart.mrn || '', chartName: chart.name || '',
       liveTeam: h.kind === 'eval' ? liveTeam(el.id) : null };
   }
 
   const ticked = new Set();
-  let current = null;
+  let current = null, lastEval = null;
   let last = '';
   function tick(force) {
     let s;
@@ -152,7 +158,7 @@
   }
 
   /* ---------- Insert plan of care ---------- */
-  const V = 'wwp:es6:';
+  const V = 'wwp:es7:';
   const read = e => { try { return JSON.parse(e.detail); } catch (err) { return {}; } };
   const status = (msg, err) => send(V + 'status', { msg, err: !!err });
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -324,9 +330,191 @@
     for (let i = 0; i < 4 && !shown; i++) { shown = await UI.openTargetCat(ft, disc); if (!shown) await sleep(800); }
     UI.walkthrough(ft, disc, `<b>${first.length ? 'Step 2 of 2: ' : ''}Weekly Team Conference</b>, matched to ${esc(SHORT(home))} as it is on screen.` +
       (shown ? '' : ` Click <b>${disc} Weekly Team Conference Note</b> on the left, then press Check again.`), live.concat(extra), null);
+    // The guided eval waits for Done on the bar before its next step.
+    if (p.wait) { const closed = await barClosed(el.id); return { ok: closed, error: closed ? '' : 'The eval closed.', message: 'Weekly Team Conference done.' }; }
     return { ok: true, message: 'Walking through the Weekly Team Conference. Save the eval when it matches.' };
   }
   const esc = x => String(x == null ? '' : x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  /* ---------- the guided eval (Jake, 12/31) ---------- */
+  // Each call: wwp:es7:guide {id, action, …} -> wwp:es7:guided {id, ok, error, …}. The window
+  // (tab.js) runs the order; these are the page steps. Nothing here presses Save on the eval.
+  const UIx = () => window.__wwpTeamConfUI, TCx = () => window.WWPTeamConf;
+  const needUI = () => { if (!UIx() || !UIx().questionsOf || !TCx()) throw new Error('The Team Conf helper isn\'t loaded on this page. Refresh WellSky (F5), then try again.'); };
+  function evalNow() {
+    if (current && current.h.kind === 'eval') return current;
+    throw new Error('Open the eval first.');
+  }
+  // Bring the eval's tab back to the front (the plan of care opens the chart's Plan of Care screen).
+  async function activateEval() {
+    if (current && current.h.kind === 'eval') return true;
+    if (!lastEval) return false;
+    const ft = Ext.getCmp(lastEval.tabId);
+    if (!ft || ft.destroyed) return false;
+    for (let c = ft; c; c = c.ownerCt) {
+      const tp = c.ownerCt;
+      if (tp && tp.setActiveTab && tp.items && tp.items.indexOf && tp.items.indexOf(c) >= 0) { try { tp.setActiveTab(c); } catch (e) { /* keep going up */ } }
+    }
+    await sleep(800);
+    tick(true);
+    return !!(current && current.h.kind === 'eval');
+  }
+  const shownField = f => { try { return !!f.rendered && f.isVisible(true); } catch (e) { return false; } };
+  const plainQs = qs => qs.map(q => { const o = { ...q, shown: q.fields.some(shownField) }; delete o.fields; return o; });
+  async function openCat(ft, title) {
+    const UI = UIx();
+    await UI.clickCat(ft, UI.catRe(title));
+    await sleep(900);
+  }
+  const fieldEl = f => f && f.el && f.el.dom;
+  function flashQ(q) {
+    const el = fieldEl(q.fields.find(shownField) || q.fields[0]);
+    const fs = el && (el.closest('fieldset') || el);
+    if (fs) flash(fs);
+    return !!fs;
+  }
+  // Step 2: the Requirements box. caseload false: tick Not required. true: Number Days/weeks
+  // "1-5x weekly" and Estimated Intensity "15+" (Jake, 12/31), Not required unticked.
+  const labelOf = f => clean([f.boxLabel, f.fieldLabel, f.emptyText,
+    (fieldEl(f) && fieldEl(f).closest('.x-form-item, .x-field, tr') || {}).textContent].filter(Boolean).join(' ').replace(/<[^>]*>/g, ' '));
+  async function requirements(p) {
+    const { tab } = evalNow();
+    const re = /therapy requirements|requirements:?$/i;
+    let fs = fieldsetBy(tab, re);
+    if (!fs) {
+      const full = tab.querySelector('[data-qtip="Full Form View"]');
+      if (full) { status('Switching to Full Form View…'); fire(full); fs = await waitFor(() => fieldsetBy(tab, re), 8000); }
+    }
+    if (!fs) throw new Error('Couldn\'t find the Requirements box. Open its category on the left, then try again.');
+    flash(fs);
+    const inFs = Ext.ComponentQuery.query('field').filter(f => !f.destroyed && fieldEl(f) && fs.contains(fieldEl(f)) && shownField(f));
+    const boxes = inFs.filter(f => /checkbox|radio/i.test(f.xtype || ''));
+    const texts = inFs.filter(f => !/checkbox|radio/i.test(f.xtype || '') && f.setValue && !f.getStore);
+    const notReq = boxes.find(b => /not\s*required/i.test(labelOf(b)));
+    if (!p.caseload) {
+      if (!notReq) throw new Error('Couldn\'t find Not required in the Requirements box. Tick it yourself.');
+      if (!notReq.getValue()) { notReq.setValue(true); notReq.fireEvent('change', notReq, true, false); }
+      return { ok: true, message: 'Not required ticked.' };
+    }
+    if (notReq && notReq.getValue()) { notReq.setValue(false); notReq.fireEvent('change', notReq, false, true); }
+    const days = texts.find(f => /days?\s*\/\s*weeks?|per\s*week/i.test(labelOf(f))) || texts[0];
+    const mins = texts.find(f => f !== days && /intensity|minutes/i.test(labelOf(f))) || texts.find(f => f !== days);
+    if (!days || !mins) throw new Error('Couldn\'t find Number Days/weeks and Estimated Intensity. Fill them in yourself.');
+    const put = (f, v) => { if (!clean(f.getValue())) { f.setValue(v); f.fireEvent('change', f, v); f.fireEvent('blur', f); } };
+    put(days, p.days); put(mins, p.minutes);
+    return { ok: true, message: `Number Days/weeks ${clean(days.getValue())}, Estimated Intensity ${clean(mins.getValue())}.` };
+  }
+  // Step 3: open the home category (PT Current Functional Mobility, OT ADL), walk through its blanks
+  // with the Team Conf bar when asked (88 and the wheelchair defaults), then read every question.
+  async function basics(p) {
+    needUI();
+    const { tab, el } = evalNow();
+    const ft = Ext.getCmp(tab.id), UI = UIx(), TCR = TCx(), disc = p.disc;
+    const home = TCR.ROLES[disc].home;
+    const own = () => UI.questionsOf(ft).filter(q => q.fields.some(f => f.rendered) && TCR.isChecked(q, disc));
+    if (!own().length) { status(`Opening ${SHORT(home)}…`); await openCat(ft, home); await waitFor(() => own().length, 8000, 300); }
+    if (!own().length) throw new Error(`Couldn't open ${SHORT(home)}. Click it on the left, then press Check again.`);
+    if (p.walk) {
+      const issues = TCR.compare(plain(own()), disc).issues.filter(i => i.q.role !== 'target');
+      if (issues.length) {
+        UI.walkthrough(ft, disc, `<b>${esc(SHORT(home))}:</b> ${issues.length} item${issues.length > 1 ? 's' : ''} to complete. Press <b>Done</b> when you're finished.`, [], null);
+        if (!(await barClosed(el.id))) throw new Error('The eval closed.');
+      }
+    }
+    const first = own()[0];
+    if (first) flashQ(first);
+    return { ok: true, questions: plainQs(UI.questionsOf(ft)) };
+  }
+  // Steps 3b and 3c: show the balance dropdowns or the Endurance box.
+  async function focus(p) {
+    needUI();
+    const { tab } = evalNow();
+    const ft = Ext.getCmp(tab.id), UI = UIx();
+    const re = p.what === 'endurance' ? /^endurance\s*:?$/i : /^(sitting|standing)\s*-\s*(static|dynamic)\s*:?$/i;
+    let q = UI.questionsOf(ft).find(x => re.test(clean(x.label)));
+    if (!q) throw new Error(p.what === 'endurance' ? 'Couldn\'t find the Endurance box.' : 'Couldn\'t find the balance dropdowns.');
+    if (!q.fields.some(shownField)) { await openCat(ft, q.cat); q = UI.questionsOf(ft).find(x => re.test(clean(x.label))) || q; }
+    flashQ(q);
+    return { ok: true, questions: plainQs(UI.questionsOf(ft)) };
+  }
+  async function readEval() {
+    needUI();
+    const { tab } = evalNow();
+    return { ok: true, questions: plainQs(UIx().questionsOf(Ext.getCmp(tab.id))) };
+  }
+  function tickTeam() {
+    const { el } = evalNow();
+    const r = teamRadio(el.id);
+    if (!r) throw new Error('Couldn\'t find Team Conference Note at the top of the eval. Tick it yourself.');
+    if (!r.checked()) r.select();
+    return { ok: true, message: 'Team Conference Note selected.' };
+  }
+
+  // Step 8: the charges window WellSky opens after Save. Its layout isn't known yet, so it's found
+  // by its rows: a shown window with a grid listing PT/OT EVAL charges (or a window titled Charge…).
+  const EVAL_CH = /^(PT|OT)\s+EVAL\s+(LOW|MOD|HIGH)\b/i;
+  const recDesc = r => { for (const v of Object.values(r.data || {})) if (typeof v === 'string' && EVAL_CH.test(clean(v))) return clean(v); return ''; };
+  function chargeWindow() {
+    for (const w of Ext.ComponentQuery.query('window').filter(shownCmp)) {
+      const grids = w.query('grid, gridpanel');
+      for (const g of grids) {
+        const st = g.getStore && g.getStore();
+        const recs = st ? st.getRange().filter(r => recDesc(r)) : [];
+        if (recs.length) return { w, g, recs };
+      }
+      if (/charg/i.test(clean(w.title || (w.getTitle && w.getTitle()) || ''))) return { w, g: grids[0] || null, recs: [] };
+    }
+    return null;
+  }
+  let chargeWin = null;
+  async function findCharge(p) {
+    status('Waiting for WellSky\'s charges window…');
+    const found = await waitFor(chargeWindow, p.ms || 30 * 60000, 500);
+    if (!found) return { ok: false, error: 'No charges window opened.' };
+    chargeWin = found;
+    const rows = found.recs.map(r => ({ id: r.id || r.internalId, desc: recDesc(r) }));
+    const want = found.recs.find(r => recDesc(r).toUpperCase() === clean(p.want).toUpperCase());
+    if (want && found.g) { try { found.g.getView().focusRow(want); found.g.getSelectionModel().select(want); } catch (e) { /* just a highlight */ } }
+    return { ok: true, rows, title: clean(found.w.title || '') };
+  }
+  async function enterCharge(p) {
+    const found = chargeWin && shownCmp(chargeWin.w) ? chargeWin : chargeWindow();
+    if (!found) throw new Error('The charges window isn\'t open.');
+    const rec = found.recs.find(r => recDesc(r).toUpperCase() === clean(p.desc).toUpperCase());
+    if (!rec) throw new Error(`"${p.desc}" isn't in the charges window. Pick it there yourself.`);
+    const g = found.g;
+    try { g.getSelectionModel().select(rec, true); } catch (e) { /* not selectable */ }
+    // A tick column and a quantity, whichever this window has.
+    const cols = g.headerCt ? g.headerCt.getGridColumns() : [];
+    for (const c of cols) if (/checkcolumn/i.test(c.xtype || '') && c.dataIndex && rec.get(c.dataIndex) !== true) rec.set(c.dataIndex, true);
+    const qty = Object.keys(rec.data || {}).find(k => /^(chg|chrg)?qty$|quantity|units?$/i.test(k));
+    if (qty && !(Number(rec.get(qty)) > 0)) rec.set(qty, 1);
+    await sleep(300);
+    const btn = found.w.query('button').find(b => shownCmp(b) && !b.isDisabled() && /^(save|ok|submit|accept|post|enter|add)$/i.test(clean(b.text)));
+    if (!btn) return { ok: true, pressed: false, message: `${p.desc} picked. Press Save in the charges window.` };
+    press(btn);
+    const closed = await waitFor(() => !shownCmp(found.w), 10000);
+    chargeWin = null;
+    return { ok: true, pressed: true, message: closed ? `${p.desc} entered.` : `${p.desc}: ${clean(btn.text)} pressed. Check the charges window.` };
+  }
+
+  const GUIDE_DO = {
+    requirements, basics, focus, readEval, activateEval: async () => ({ ok: await activateEval() }),
+    tickTeam: async () => tickTeam(),
+    weekly: async p => { const { tab, el } = evalNow(); return teamConfFlow({ ...p, wait: true }, p.disc, Ext.getCmp(tab.id), tab, el, teamRadio(el.id)); },
+    insertPoc: async p => { await activateEval(); return insertPoc(p); },
+    findCharge, enterCharge,
+  };
+  document.addEventListener(V + 'guide', async e => {
+    const p = read(e);
+    let out;
+    try {
+      const f = GUIDE_DO[p.action];
+      if (!f) throw new Error('Unknown step.');
+      out = await f(p);
+    } catch (err) { out = { ok: false, error: err.message }; }
+    send(V + 'guided', { ...out, id: p.id });
+  });
 
   document.addEventListener(V + 'goStep', async e => {
     try { send(V + 'wentStep', await goStep(read(e))); }

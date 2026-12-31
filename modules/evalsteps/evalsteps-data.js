@@ -136,13 +136,20 @@
     const unsaved = !!s.unsaved;
     const st = unsaved ? null : s.st;
     const qs = unsaved ? null : s.questions;
+    const freq = unsaved ? step('freq', 'unknown', 'Save the eval first.') : freqStep(qs, s.disc);
+    // Jake, 12/31: a patient not picked up for the caseload (Not required) needs no Team
+    // Conference or plan of care: the eval is done once it's saved with its charge.
+    if (freq.state === 'done' && freq.note === 'Not required') {
+      const skip = id => step(id, 'done', 'Not needed: not on the caseload');
+      return [skip('teamConf'), skip('weekly'), skip('poc'), skip('pocInEval'), chargeStep(s.charges, s.disc, s.evalDate, s.chargeErr), freq];
+    }
     return [
       teamConfStep(st, s.liveTeam == null ? null : s.liveTeam),
       unsaved ? step('weekly', 'unknown', 'Save the eval first.') : weeklyStep(st, s.liveTeam == null ? null : s.liveTeam),
       pocStep(s.plan, s.planErr),
       unsaved ? step('pocInEval', 'unknown', 'Save the eval first.') : pocInEvalStep(qs, s.disc),
       chargeStep(s.charges, s.disc, s.evalDate, s.chargeErr),
-      unsaved ? step('freq', 'unknown', 'Save the eval first.') : freqStep(qs, s.disc),
+      freq,
     ];
   }
   // -> { complete, done, total, todo, unknown, label, color: 'green' | 'yellow' }
@@ -201,8 +208,93 @@
     return !!week.due;
   }
 
+  /* ---------- the guided eval (Jake, 12/31) ---------- */
+  // One procedure in the window, in this order:
+  //   review   Eval Fill reads the admit packet, checks the patient, Quick fill, Confident only
+  //   caseload "Is the patient being picked up for the therapy caseload?" No: Not required.
+  //            Yes: Number Days/weeks "1-5x weekly", Estimated Intensity "15+"
+  //   basics   PT Current Functional Mobility (OT Activities of Daily Living): every dropdown
+  //            answered, at least one discharge goal when on the caseload
+  //   balance  the four balance dropdowns (may be skipped)
+  //   endurance the Endurance box, required, on the tolerance scale
+  //   then, on the caseload only: teamConf (the radio), weekly (fill the Weekly Team
+  //   Conference), poc (create this patient's plan of care), pocInEval (insert it)
+  //   save     Save in WellSky; the charges window then opens
+  //   charge   High complexity preselected; the therapist confirms with one click
+  //   done     the completion notice
+  const GUIDE = ['review', 'caseload', 'basics', 'balance', 'endurance', 'teamConf', 'weekly', 'poc', 'pocInEval', 'save', 'charge', 'done'];
+  const CASELOAD_ONLY = new Set(['teamConf', 'weekly', 'poc', 'pocInEval']);
+  const guideSteps = caseload => GUIDE.filter(id => caseload !== false || !CASELOAD_ONLY.has(id));
+  function nextGuideStep(id, caseload) {
+    const list = guideSteps(caseload), i = list.indexOf(id);
+    return i < 0 || i + 1 >= list.length ? null : list[i + 1];
+  }
+  const REQ_VALUES = { days: '1-5x weekly', minutes: '15+' };
+  const EVAL_CHARGES = {
+    PT: ['PT EVAL LOW COMPLEXITY 20 MIN', 'PT EVAL MOD COMPLEXITY 30 MIN', 'PT EVAL HIGH COMPLEXITY 45 MIN'],
+    OT: ['OT EVAL LOW COMPLEX 30 MIN', 'OT EVAL MOD COMPLEXITY 45 MIN', 'OT EVAL HIGH COMPLEXITY 60 MIN'],
+  };
+  const highCharge = disc => (EVAL_CHARGES[disc] || EVAL_CHARGES.PT)[2];
+  // The charge rows the charges window lists, best first: the one asked for, then the same
+  // discipline's other eval charges. rows: [{ id, desc }] -> rows sorted, with { wanted }.
+  function chargeChoices(rows, disc, want) {
+    const W = clean(want || highCharge(disc)).toUpperCase();
+    const level = d => { const m = EVAL_CHARGE.exec(clean(d)); return m && m[1].toUpperCase() === disc ? m[2].toUpperCase() : null; };
+    const ord = { HIGH: 0, MOD: 1, LOW: 2 };
+    return (rows || []).filter(r => level(r.desc))
+      .map(r => ({ ...r, wanted: clean(r.desc).toUpperCase() === W || (!!W && clean(r.desc).toUpperCase().startsWith(W.split(' ').slice(0, 4).join(' ')) && level(r.desc) === level(W)) }))
+      .sort((a, b) => (b.wanted - a.wanted) || (ord[level(a.desc)] - ord[level(b.desc)]));
+  }
+
+  // The questions the page or the saved eval gives (teamconf-data.js parseForm / the Team Conf
+  // bridge's questionsOf: { id, cat, qNo, label, kind, dropdown, choices, value }) in the shape
+  // poc-data.js buildGoals reads ({ n, cat, label, options, picked, text }).
+  const asEvalQuestions = qs => (qs || []).map(q => ({ n: q.qNo == null ? null : Number(q.qNo), cat: clean(q.cat), label: clean(q.label),
+    options: (q.choices || []).map(clean), picked: q.kind === 'choice' ? clean(q.value) : '', text: q.kind === 'choice' ? '' : clean(q.value) }));
+  // The eval on screen, with the saved eval's answers for questions the page didn't give.
+  function mergeQuestions(live, saved) {
+    const ids = new Set((live || []).map(q => q.id));
+    return (live || []).concat((saved || []).filter(q => !ids.has(q.id)));
+  }
+
+  const HOME = { PT: /^pt current functional mobility/i, OT: /^activities of daily living$/i };
+  const isGoalQ = q => /\bgoals?\b/i.test(clean(q.label));
+  const BALANCE = /^(sitting|standing)\s*-\s*(static|dynamic)\s*:?$/i;
+  const ENDURANCE = /^endurance\s*:?$/i;
+  // Step 3 (Jake, 12/31): every dropdown in the home category answered, and at least one
+  // discharge goal when the patient goes on the caseload. Questions WellSky hides (shown: false)
+  // and the wheelchair items while "uses a wheelchair" isn't Yes don't count.
+  // -> { ok, blank: [label], goals: n, needGoal, problems: [text] }
+  function basicsCheck(qs, disc, caseload) {
+    const home = (qs || []).filter(q => HOME[disc] && HOME[disc].test(clean(q.cat)) && q.shown !== false);
+    const use = home.find(q => Number(q.qNo) === 7753 || /use a wheelchair|wheelchair use/i.test(clean(q.label)));
+    const wheelOff = !use || !/^yes/i.test(clean(use.value));
+    const counts = home.filter(q => q.kind === 'choice' && q !== use && !(wheelOff && /wheel/i.test(clean(q.label))));
+    const blank = counts.filter(q => !clean(q.value)).map(q => clean(q.label));
+    const goals = counts.filter(q => isGoalQ(q) && clean(q.value)).length;
+    const needGoal = caseload === true && goals === 0;
+    const problems = [];
+    if (!home.length) problems.push('The category isn\'t on screen.');
+    if (blank.length) problems.push(`${blank.length} dropdown${blank.length > 1 ? 's' : ''} still blank: ${blank.slice(0, 4).join('; ')}${blank.length > 4 ? '…' : ''}`);
+    if (needGoal) problems.push('Pick at least one discharge goal: the patient is going on the caseload.');
+    return { ok: !problems.length, blank, goals, needGoal, problems };
+  }
+  // The four balance dropdowns (optional) and the Endurance box (required, Jake 12/31). toleranceLevel:
+  // poc-data.js toleranceLevel, handed in. -> { balance: [{label, value}], endurance: {found, text, level, ok, problem} }
+  function balanceEndurance(qs, toleranceLevel) {
+    const balance = (qs || []).filter(q => BALANCE.test(clean(q.label))).map(q => ({ label: clean(q.label), value: clean(q.value) }));
+    const e = (qs || []).find(q => ENDURANCE.test(clean(q.label)));
+    const text = e ? clean(e.value) : '';
+    const level = text && toleranceLevel ? toleranceLevel(text) : null;
+    const problem = !e ? 'The Endurance box isn\'t on this eval.' : !text ? 'Endurance is required. Fill it in.'
+      : !level ? `"${text}" doesn't read on the tolerance scale. Use Trace, Poor, Fair, Good or Normal, with + or - (for example Fair-).` : '';
+    return { balance, endurance: { found: !!e, text, level, ok: !!level, problem } };
+  }
+
   const api = { STEPS, FORMS, REQUIREMENTS, POC_TITLE, discOf, teamConfStep, weeklyStep, pocStep, pocInEvalStep, chargeStep, freqStep,
-    evalSteps, summary, findEvalNote, parseHeader, dailyNeedsTeamConf };
+    evalSteps, summary, findEvalNote, parseHeader, dailyNeedsTeamConf,
+    GUIDE, guideSteps, nextGuideStep, REQ_VALUES, EVAL_CHARGES, highCharge, chargeChoices, asEvalQuestions, mergeQuestions,
+    basicsCheck, balanceEndurance, HOME };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WWPEvalSteps = api;
 })(typeof window !== 'undefined' ? window : globalThis);

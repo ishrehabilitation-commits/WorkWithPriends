@@ -198,3 +198,78 @@ test('the page helper\'s copy of the header rules matches evalsteps-data.js', ()
   const tab = fs.readFileSync(path.join(__dirname, '../tab.js'), 'utf8');
   assert.doesNotMatch(tab, /const ES = window\.WWPEvalSteps;/);
 });
+
+/* ---------- the guided eval (Jake, 12/31) ---------- */
+test('guided eval: the caseload steps only when the patient is picked up', () => {
+  assert.deepEqual(ES.guideSteps(false), ['review', 'caseload', 'basics', 'balance', 'endurance', 'save', 'charge', 'done']);
+  assert.deepEqual(ES.guideSteps(true), ['review', 'caseload', 'basics', 'balance', 'endurance', 'teamConf', 'weekly', 'poc', 'pocInEval', 'save', 'charge', 'done']);
+  assert.equal(ES.nextGuideStep('endurance', false), 'save');
+  assert.equal(ES.nextGuideStep('endurance', true), 'teamConf');
+  assert.equal(ES.nextGuideStep('done', true), null);
+  assert.deepEqual(ES.REQ_VALUES, { days: '1-5x weekly', minutes: '15+' });
+});
+
+test('guided eval: High complexity preselected, the same discipline\'s others after', () => {
+  assert.equal(ES.highCharge('PT'), 'PT EVAL HIGH COMPLEXITY 45 MIN');
+  assert.equal(ES.highCharge('OT'), 'OT EVAL HIGH COMPLEXITY 60 MIN');
+  const rows = [{ id: 1, desc: 'OT EVAL LOW COMPLEX 30 MIN' }, { id: 2, desc: 'PT EVAL MOD COMPLEXITY 30 MIN' },
+    { id: 3, desc: 'OT EVAL HIGH COMPLEXITY 60 MIN' }, { id: 4, desc: 'OT RE-EVAL 97168' }, { id: 5, desc: 'OT EVAL MOD COMPLEXITY 45 MIN' }];
+  const ot = ES.chargeChoices(rows, 'OT');
+  assert.deepEqual(ot.map(r => r.id), [3, 5, 1]);
+  assert.equal(ot[0].wanted, true);
+  assert.deepEqual(ES.chargeChoices(rows, 'PT').map(r => r.id), [2]);
+  assert.equal(ES.chargeChoices(rows, 'PT')[0].wanted, false);
+});
+
+const home = 'PT Current Functional Mobility - Admission Performance/Discharge Goals';
+const dd = (qNo, label, value, extra = {}) => ({ ...q(1100, home, qNo, label, value, 'choice'), dropdown: true, ...extra });
+test('guided eval: every dropdown answered, and a goal when on the caseload', () => {
+  const qs = [dd(7737, 'D. Sit to stand', '03. Partial/moderate assistance'), dd(7837, 'D. Sit to stand - Discharge Goal', ''),
+    dd(7753, 'Does the patient use a wheelchair?', 'No'), dd(7748, 'R. Wheel 50 feet with two turns', ''),
+    dd(7738, 'E. Chair/bed-to-chair transfer', '', { shown: false }), q(1200, 'PT Objective', 7808, 'Endurance:', 'fair-')];
+  let c = ES.basicsCheck(qs, 'PT', false);
+  assert.equal(c.ok, false);
+  assert.deepEqual(c.blank, ['D. Sit to stand - Discharge Goal']); // wheelchair off, hidden left out
+  qs[1].value = '04. Supervision or touching assistance';
+  assert.equal(ES.basicsCheck(qs, 'PT', true).ok, true);
+  qs[1].label = 'D. Sit to stand (performance 2)';
+  c = ES.basicsCheck(qs, 'PT', true);
+  assert.equal(c.needGoal, true);
+  assert.equal(ES.basicsCheck(qs, 'PT', false).ok, true);
+  assert.equal(ES.basicsCheck([], 'OT', false).ok, false);
+});
+
+test('guided eval: balance is optional, Endurance must read on the tolerance scale', () => {
+  const qs = [dd(7809, 'Sitting - Static:', '(F) Fair'), dd(7810, 'Sitting - Dynamic:', ''), q(1200, 'PT Objective', 7808, 'Endurance:', 'tolerated 10 min, F-')];
+  let r = ES.balanceEndurance(qs, P.toleranceLevel);
+  assert.equal(r.balance.length, 2);
+  assert.equal(r.endurance.ok, true);
+  assert.equal(r.endurance.level, 'F-');
+  qs[2].value = 'tolerated 10 minutes';
+  r = ES.balanceEndurance(qs, P.toleranceLevel);
+  assert.equal(r.endurance.ok, false);
+  assert.match(r.endurance.problem, /tolerance scale/);
+  qs[2].value = '';
+  assert.match(ES.balanceEndurance(qs, P.toleranceLevel).endurance.problem, /required/);
+});
+
+test('guided eval: goals from the eval on screen, the way the Plan of Care tab builds them', () => {
+  const qs = ES.asEvalQuestions([dd(7737, 'D. Sit to stand', '02. Substantial/maximal assistance'),
+    dd(7837, 'D. Sit to stand - Discharge Goal', '04. Supervision or touching assistance'), q(1200, 'PT Objective', 7808, 'Endurance:', 'Poor')]);
+  assert.equal(qs[0].n, 7737);
+  assert.equal(qs[0].picked, '02. Substantial/maximal assistance');
+  assert.equal(qs[2].text, 'Poor');
+  const g = P.buildGoals(qs, 'PT');
+  assert.equal(g.error, null);
+  assert.ok(g.ltg.some(t => /activity tolerance/i.test(t)));
+  const merged = ES.mergeQuestions([q(1, 'A', 1, 'x', 'live')], [q(1, 'A', 1, 'x', 'saved'), q(1, 'A', 2, 'y', 'saved')]);
+  assert.deepEqual(merged.map(x => x.value), ['live', 'saved']);
+});
+
+test('not on the caseload (Not required): no Team Conference or plan of care needed', () => {
+  const req = { ...q(1154, 'PT Plan', 9804, 'Physical Therapy Requirements:', 'Not required', 'choice'), texts: [] };
+  const steps = ES.evalSteps({ disc: 'PT', evalDate: 20261201, st: { team: false }, questions: [req], plan: null, charges: [], liveTeam: false });
+  const s = states(steps);
+  assert.deepEqual([s.teamConf, s.weekly, s.poc, s.pocInEval, s.freq], ['done', 'done', 'done', 'done', 'done']);
+  assert.equal(s.charge, 'todo');
+});

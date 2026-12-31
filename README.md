@@ -263,7 +263,27 @@ picker in the header applies to every tab.
   then open the Weekly Team Conference and match it to what's on screen (not the
   saved note), the plan of care opens the Plan of Care tab, the plan of
   care in the eval runs Insert plan of care, the charge says what to enter, and
-  the frequency scrolls to the Requirements box. Page events are `wwp:es6:*`.
+  the frequency scrolls to the Requirements box. **Guided eval** (Jake, 12/31;
+  a new eval's **Open Eval Fill** starts it, or the window's **Guided eval**
+  button) walks the eval in order: 1) chart review: Eval Fill reads the admit
+  packet (Processing…), checks it's the open chart's patient, then Quick fill,
+  Confident only, on the PT or OT eval that's open; 2) "Is this patient being
+  picked up for the therapy caseload?" No ticks Not required, Yes fills Number
+  Days/weeks "1-5x weekly" and Estimated Intensity "15+"; 3) the eval's own
+  section (PT Current Functional Mobility, OT ADL): its blanks walked through,
+  then every dropdown must have a value and, on the caseload, at least one
+  discharge goal; the 4 balance dropdowns (optional); Endurance (required, and
+  it must read on the tolerance scale, e.g. Fair-). On the caseload only: 4)
+  Team Conference Note ticked, 5) the Weekly Team Conference filled from those
+  values (Done on the bar goes on), 6) this patient's plan of care built from the
+  eval on screen with your interventions and filled into WellSky's Add Problem
+  window (you press Add), 7) inserted into the eval. Then 8) Save in WellSky: the
+  charges window that opens has the eval's High complexity charge (PT EVAL HIGH
+  COMPLEXITY 45 MIN, OT EVAL HIGH COMPLEXITY 60 MIN) preselected, and one click
+  enters it (or pick Low or Mod first), then **✓ Eval complete**. You press Save
+  and Add yourself. A new eval no longer gets Team Conference Note ticked when it
+  opens (the caseload answer decides), and an eval with Not required needs no
+  Team Conference or plan of care to be complete. Page events are `wwp:es7:*`.
 
 **Settings** (the gear in the header) are saved per WellSky user name in this
 browser: which tabs to show and your default facility (Shreveport unless you
