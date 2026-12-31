@@ -386,7 +386,14 @@ the helper in `updater/` and reloads the extension. To ship an update, bump
   has the same patient only gets its empty cells filled. Column C is the primary
   doctor's last name (first word before the comma), plus a second line only for
   a physiatrist (Gurwara), taken from the co-physician or a Physiatry Consult
-  order (CON019).
+  order (CON019). Column D (Precautions/Diagnosis) is filled only when it's
+  empty or still says New Admit / New Eval: with the PT or OT eval's Past Medical
+  History comments (Q7123, the text after "Additional Comments:", OT before PT),
+  or `*****  New Admit  *****` while the patient has no PT or OT eval. Patients
+  on AMU-Psych get Team 3 in M (a 4 typed in stays). Patients on 1st Med and 2nd
+  Med with PT or OT and no team get Team 1 or 2, whichever has fewer patients;
+  when the counts are within 1, women go to Team 2 and men to Team 1. The popup
+  shows the team counts and who was given a team.
   After a clean update it runs **BuildTeamSheets** (`excel/Team_Sheets.bas`,
   import it too; it can also be run by itself with Alt+F8 after typing changes).
   It takes the place of `Run_All_Macros` / `Schedule_By_Teams` for the Team

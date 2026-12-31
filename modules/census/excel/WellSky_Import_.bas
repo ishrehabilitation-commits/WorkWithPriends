@@ -19,6 +19,10 @@ Option Explicit
 ' With "Same patient in room: only fill blanks" ticked in the Census tab, a row
 ' that already has the same patient only gets its empty cells filled.
 '
+' Column D (Precautions/Diagnosis) gets the PT/OT eval's Past Medical History comments, or
+' "*****  New Admit  *****" while there's no PT/OT eval, but only when D is empty or still
+' says New Admit / New Eval. AMU-Psych patients get Team 3 in M. Patients on PT/OT with no
+' team in M get Team 1 or 2 by load (within 1: women to Team 2, men to Team 1).
 ' After a clean update it keeps the export's Team sheet values (code status, holds, flags,
 ' mobility) and runs BuildTeamSheets (module Team_Sheets), which lays out Team 1-4.
 ' Run_All_Macros / Schedule_By_Teams are no longer run; they stay in the workbook.
@@ -42,7 +46,7 @@ Public Sub UpdateFromWellSky()
     Dim movedList As String, checkList As String, clearedList As String
     Dim toReplace As Collection, toVacate As Collection, item As Variant
     Dim updated As Long, cleared As Long, filled As Long, moved As Long, checks As Long
-    Dim fillBlanks As Boolean, blankOnly As Boolean, finishMsg As String
+    Dim fillBlanks As Boolean, blankOnly As Boolean, finishMsg As String, teamMsg As String
     Dim rowOf As Object, pats As Collection, replaceSet As Object, outcome As Object
     Dim moveIn As Object, snaps As Object, res As Variant, toPos As Variant, fromPos As Variant
 
@@ -231,6 +235,12 @@ Public Sub UpdateFromWellSky()
                 ApplyValue ws.Cells(r, "M"), rec("M"), blankOnly
                 ApplyValue ws.Cells(r, "N"), rec("N"), blankOnly
                 ApplyValue ws.Cells(r, "P"), rec("P"), blankOnly
+                ' Precautions/Diagnosis backup: only into an empty D or one that says New Admit / New Eval.
+                FillDiagnosis ws.Cells(r, "D"), RecVal(rec, "dx"), RecVal(rec, "newAdmit") = "1"
+                ' Geri-psych (AMU-Psych) patients are Team 3; a 4 typed in by hand stays.
+                If ws Is shAMUPsych Then
+                    If Trim$(ws.Cells(r, "M").Value & "") <> "4" And Not ws.Cells(r, "M").HasFormula Then ws.Cells(r, "M").Value = 3
+                End If
                 updated = updated + 1
             End If
         Next r
@@ -258,6 +268,9 @@ Public Sub UpdateFromWellSky()
         If Not seen.Exists(item) Then notOnSheet = notOnSheet & vbLf & "   " & item & ":  " & data(item)("A")
     Next item
 
+    '--- 6. Patients on therapy with no team yet go to Team 1 or 2, keeping the loads even ---
+    teamMsg = BalanceTeams(tgt)
+
 CleanUp:
     If Err.Number <> 0 Then errMsg = "Stopped on an error: " & Err.Description & vbLf & vbLf
     On Error Resume Next
@@ -273,7 +286,7 @@ CleanUp:
     msg = errMsg & "Updated " & updated & " patient row(s)."
     If moved > 0 Then msg = msg & vbLf & moved & " patient(s) changed rooms; their typed-in cells moved with them."
     If checks > 0 Then msg = msg & vbLf & checks & " row(s) to check (see below)."
-    msg = msg & finishMsg
+    msg = msg & teamMsg & finishMsg
     If movedList <> "" Then msg = msg & vbLf & vbLf & "Moved rooms (row cells came along):" & movedList
     If changedList <> "" Then msg = msg & vbLf & vbLf & "New patient in these rooms:" & changedList
     If clearedList <> "" Then msg = msg & vbLf & vbLf & "Cleared (not on the WellSky census):" & clearedList
@@ -491,6 +504,79 @@ Private Function FinishSchedule(data As Object) As String
     Exit Function
 Fail:
     FinishSchedule = vbLf & vbLf & "Team sheets stopped on an error: " & Err.Description
+End Function
+
+'--- Precautions/Diagnosis backup and team balancing ---
+Private Const NEW_ADMIT_TEXT As String = "*****  New Admit  *****"
+
+' D gets the eval's Past Medical History comments, or the New Admit banner while the
+' patient has no PT/OT eval, but only when D is empty or still says New Admit / New Eval.
+Private Sub FillDiagnosis(c As Range, ByVal dx As String, ByVal newAdmit As Boolean)
+    Dim cur As String, v As String
+    If c.HasFormula Then Exit Sub
+    cur = Trim$(c.Value & "")
+    If cur <> "" And InStr(1, cur, "new admit", vbTextCompare) = 0 And InStr(1, cur, "new eval", vbTextCompare) = 0 Then Exit Sub
+    If newAdmit Then v = NEW_ADMIT_TEXT Else v = Trim$(dx)
+    If v = "" Or v = cur Then Exit Sub
+    c.Value = "'" & v
+End Sub
+
+' Every named row on 1st Med / 2nd Med with PT or OT (F or G = Y) and no team in M gets
+' Team 1 or 2: the team with fewer patients, but when the counts are within 1, women go
+' to Team 2 and men to Team 1. AMU-Psych is Team 3 and isn't balanced. Returns the summary.
+Private Function BalanceTeams(tgt As Variant) As String
+    Dim s As Long, r As Long, ws As Worksheet, n(1 To 2) As Long, t As Long, todo As Collection
+    Dim item As Variant, sx As String, out As String, m As String
+    Set todo = New Collection
+    For s = 0 To UBound(tgt)
+        Set ws = tgt(s)
+        For r = 3 To MAX_ROW
+            If UCase$(Trim$(ws.Cells(r, "B").Value & "")) = "RM#" Then Exit For
+            If Len(Trim$(ws.Cells(r, "A").Value & "")) > 0 And Not IsDialysisRow(ws, r) Then
+                m = Trim$(ws.Cells(r, "M").Value & "")
+                If m = "1" Or m = "2" Then
+                    n(CLng(m)) = n(CLng(m)) + 1
+                ElseIf m = "" And Not ws Is shAMUPsych And Not ws.Cells(r, "M").HasFormula Then
+                    If UCase$(Left$(Trim$(ws.Cells(r, "F").Value & ""), 1)) = "Y" Or _
+                       UCase$(Left$(Trim$(ws.Cells(r, "G").Value & ""), 1)) = "Y" Then todo.Add Array(s, r)
+                End If
+            End If
+        Next r
+    Next s
+    For Each item In todo
+        Set ws = tgt(item(0))
+        r = item(1)
+        sx = SexOf(ws.Cells(r, "A").Value & "")
+        If Abs(n(1) - n(2)) <= 1 And sx = "F" Then
+            t = 2
+        ElseIf Abs(n(1) - n(2)) <= 1 And sx = "M" Then
+            t = 1
+        ElseIf n(2) < n(1) Then
+            t = 2
+        Else
+            t = 1
+        End If
+        ws.Cells(r, "M").Value = t
+        n(t) = n(t) + 1
+        out = out & vbLf & "   " & RoomKey(ws.Cells(r, "B").Value & "") & ":  " & OneLine(ws.Cells(r, "A").Value & "") & "  ->  Team " & t
+    Next item
+    BalanceTeams = vbLf & vbLf & "Team load: Team 1 = " & n(1) & ", Team 2 = " & n(2)
+    If out <> "" Then BalanceTeams = BalanceTeams & vbLf & "Given a team:" & out
+End Function
+
+' "Smith, Ann (64F)" -> "F"
+Private Function SexOf(ByVal nm As String) As String
+    Dim p As Long, q As Long, x As String
+    p = InStrRev(nm, "(")
+    If p = 0 Then Exit Function
+    q = InStr(p, nm, ")")
+    If q = 0 Then Exit Function
+    x = UCase$(Right$(Trim$(Mid$(nm, p + 1, q - p - 1)), 1))
+    If x = "F" Or x = "M" Then SexOf = x
+End Function
+
+Private Function RecVal(rec As Object, ByVal nm As String) As String
+    If rec.Exists(nm) Then RecVal = rec(nm)
 End Function
 
 '--- write one cell according to the export's conventions ---
